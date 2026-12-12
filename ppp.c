@@ -55,9 +55,9 @@ pid_t start_ppp(const struct cfg *c, const char *slave, int portfd, int master) 
 		av[n++] = "local";
 		av[n++] = c->crtscts ? "crtscts" : "nocrtscts";
 		av[n++] = "passive";
-		if (!c->ccp)
-			av[n++] = "noccp";
 		av[n++] = "noipv6";
+		av[n++] = "nomppe";
+		av[n++] = "nopredictor1";
 		if (!c->vj) {
 			av[n++] = "novj";
 			av[n++] = "novjccomp";

@@ -132,7 +132,7 @@ static int parse_args(struct cfg *c, int argc, char **argv, char *cmd, size_t cm
 void dry_ppp(const struct cfg *c) {
 	printf("/usr/sbin/pppd <pty> %d %s local %s passive %s noipv6",
 	       c->baud, c->auth_pap ? "require-pap" : "noauth",
-	       c->crtscts ? "crtscts" : "nocrtscts", c->ccp ? "" : "noccp");
+	       c->crtscts ? "crtscts" : "nocrtscts", "nomppe nopredictor1");
 	if (!c->vj)
 		printf(" novj novjccomp");
 	if (!c->bsdcomp)
