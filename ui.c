@@ -128,13 +128,134 @@ static void draw_line(int y, int sel, int cols, const char *text) {
 	printf("\033[K");
 }
 
-static void pause_screen(void) {
-	printf("\npress enter to return\n");
+static char notice[180];
+static int notice_kind;
+
+static void set_notice(int kind, const char *text) {
+	notice_kind = kind;
+	snprintf(notice, sizeof notice, "%s", text);
+}
+
+static int capture_fn(void (*fn)(void *), void *arg, char *buf, size_t cap) {
+	int sp[2], saved_out, saved_err, got = 0;
+	if (pipe(sp) != 0)
+		return -1;
 	fflush(stdout);
-	for (;;) {
-		int key = read_key();
-		if (key == KEY_ENTER || key == 'q' || key == KEY_ESC || g_stop)
+	fflush(stderr);
+	saved_out = dup(1);
+	saved_err = dup(2);
+	if (saved_out < 0 || saved_err < 0) {
+		close(sp[0]);
+		close(sp[1]);
+		if (saved_out >= 0)
+			close(saved_out);
+		if (saved_err >= 0)
+			close(saved_err);
+		return -1;
+	}
+	dup2(sp[1], 1);
+	dup2(sp[1], 2);
+	close(sp[1]);
+	fn(arg);
+	fflush(stdout);
+	fflush(stderr);
+	dup2(saved_out, 1);
+	dup2(saved_err, 2);
+	close(saved_out);
+	close(saved_err);
+	while (got < (int)cap - 1) {
+		ssize_t r = read(sp[0], buf + got, cap - 1 - (size_t)got);
+		if (r <= 0)
 			break;
+		got += (int)r;
+	}
+	close(sp[0]);
+	buf[got] = 0;
+	return got;
+}
+
+static void show_box(int kind, const char *title, const char *body) {
+	char copy[8192];
+	char *lines[160];
+	int nlines = 0, scroll = 0, key;
+	const char *color = "\033[36m";
+	const char *label = "Info";
+	if (kind == 2) {
+		color = "\033[31m";
+		label = "Error";
+	} else if (kind == 3) {
+		color = "\033[32m";
+		label = "OK";
+	} else if (kind == 4) {
+		color = "\033[33m";
+		label = "Warning";
+	}
+	snprintf(copy, sizeof copy, "%s", body && body[0] ? body : "(no details)");
+	{
+		char *p = copy;
+		lines[nlines++] = p;
+		for (; *p && nlines < 160; p++) {
+			if (*p == '\n') {
+				*p = 0;
+				if (p[1])
+					lines[nlines++] = p + 1;
+			}
+		}
+	}
+	while (!g_stop) {
+		int rows, cols, width, height, top, left, inner, y, i;
+		char bar[160];
+		term_size(&rows, &cols);
+		width = cols - 4;
+		if (width > 76)
+			width = 76;
+		if (width < 24)
+			width = cols > 4 ? cols - 2 : cols;
+		inner = nlines + 2;
+		if (inner > rows - 4)
+			inner = rows - 4;
+		if (inner < 4)
+			inner = 4;
+		height = inner + 2;
+		top = (rows - height) / 2;
+		if (top < 1)
+			top = 1;
+		left = (cols - width) / 2;
+		if (left < 1)
+			left = 1;
+		if (scroll > nlines - (inner - 2))
+			scroll = nlines - (inner - 2);
+		if (scroll < 0)
+			scroll = 0;
+		printf("\033[H\033[J");
+		printf("\033[%d;%dH%s┌", top, left, color);
+		snprintf(bar, sizeof bar, " %s: %s ", label, title);
+		fwrite(bar, 1, strlen(bar) < (size_t)(width - 2) ? strlen(bar) : (size_t)(width - 2), stdout);
+		for (i = (int)strlen(bar); i < width - 2; i++)
+			fputs("\u2500", stdout);
+		printf("┐\033[0m");
+		for (y = 0; y < inner; y++) {
+			const char *text = "";
+			if (y == inner - 1)
+				text = nlines > inner - 2 ? "up down scroll    enter closes" : "enter closes";
+			else if (scroll + y < nlines)
+				text = lines[scroll + y];
+			printf("\033[%d;%dH%s│\033[0m ", top + 1 + y, left, color);
+			fwrite(text, 1, strlen(text) < (size_t)(width - 3) ? strlen(text) : (size_t)(width - 3), stdout);
+			printf("\033[%d;%dH%s│\033[0m", top + 1 + y, left + width - 1, color);
+		}
+		printf("\033[%d;%dH%s└", top + height - 1, left, color);
+		for (i = 0; i < width - 2; i++)
+			fputs("\u2500", stdout);
+		printf("┘\033[0m");
+		fflush(stdout);
+		key = read_key();
+		if (key == KEY_ENTER || key == 'q' || key == KEY_ESC)
+			break;
+		if (key == KEY_UP && scroll > 0)
+			scroll--;
+		if (key == KEY_DOWN)
+			scroll++;
 	}
 }
 
@@ -322,6 +443,7 @@ static int edit_text(struct cfg *c, int which) {
 		if (key == KEY_ENTER) {
 			if (apply_key(c, keyname, buf) != 0 || cfg_ok(c) != 0) {
 				apply_key(c, keyname, before);
+				set_notice(2, "That value was not accepted.");
 				return 0;
 			}
 			return 1;
@@ -335,14 +457,75 @@ static int edit_text(struct cfg *c, int which) {
 	}
 }
 
+struct act_job {
+	struct cfg *c;
+	int act;
+	int rc;
+};
+
+static void act_job_run(void *v) {
+	struct act_job *job = v;
+	struct cfg tmp = *job->c;
+	if (job->act == ACT_DEVICES)
+		job->rc = list_devices();
+	else if (job->act == ACT_SETUP) {
+		print_setup(&tmp);
+		job->rc = 0;
+	} else if (job->act == ACT_CHECK)
+		job->rc = cmd_check(&tmp);
+	else if (job->act == ACT_STATUS) {
+		cmd_status(&tmp);
+		job->rc = 0;
+	} else
+		job->rc = cmd_stop(&tmp);
+}
+
+static int run_preflight(struct cfg *c, char *msg, size_t n) {
+	struct cfg tmp = *c;
+	char path[576];
+	FILE *f;
+	int pid = 0;
+	if (resolve_device(&tmp) != 0) {
+		snprintf(msg, n, "No USB serial device was found.\nPlug in the adapter or choose another device.");
+		return -1;
+	}
+	if (cfg_ok(&tmp) != 0) {
+		snprintf(msg, n, "The settings are not valid.\nCheck the addresses, DNS, and baud.");
+		return -1;
+	}
+	if (!c->force && ppp_up()) {
+		snprintf(msg, n, "ppp0 is already up.\nRefusing to start until that call is down.");
+		return -1;
+	}
+	note_path(c, "carrier.pid", path, sizeof path);
+	f = fopen(path, "r");
+	if (f) {
+		if (fscanf(f, "%d", &pid) == 1 && pid > 1 && kill(pid, 0) == 0) {
+			snprintf(msg, n, "carrier is already answering as pid %d.", pid);
+			fclose(f);
+			return -1;
+		}
+		fclose(f);
+	}
+	return 0;
+}
+
 static void run_action(struct cfg *c, const char *argv0) {
 	struct cfg tmp = *c;
+	char msg[240];
 	char *av[8];
-	int n = 0;
+	int n = 0, rc;
+	if (run_preflight(c, msg, sizeof msg) != 0) {
+		show_box(2, "Run", msg);
+		return;
+	}
+	if (save_config(c) != 0) {
+		show_box(2, "Run", "Could not save carrier.conf.");
+		return;
+	}
 	ui_restore();
-	printf("\033[?25h");
+	printf("\033[?25h\033[1;32mcarrier\033[0m answering. Leave this screen until the call ends.\n");
 	fflush(stdout);
-	save_config(c);
 	av[n++] = (char *)argv0;
 	av[n++] = "run";
 	av[n++] = "--config";
@@ -352,37 +535,39 @@ static void run_action(struct cfg *c, const char *argv0) {
 	if (c->force)
 		av[n++] = "--force";
 	av[n] = NULL;
-	cmd_run(&tmp, n, av);
-	pause_screen();
+	rc = cmd_run(&tmp, n, av);
 	ui_enter();
+	if (rc != 0)
+		show_box(2, "Run", "The call stopped because of an error.");
+	else
+		show_box(3, "Run", "The call ended.");
 }
 
 static void do_action(struct cfg *c, int act, const char *argv0) {
-	struct cfg tmp = *c;
+	struct act_job job = {.c = c, .act = act, .rc = 0};
+	char buf[8192];
+	int kind;
 	if (act == ACT_RUN) {
 		run_action(c, argv0);
 		return;
 	}
-	ui_restore();
-	printf("\033[?25h");
-	if (act == ACT_DEVICES)
-		list_devices();
-	else if (act == ACT_SETUP)
-		print_setup(&tmp);
-	else if (act == ACT_CHECK)
-		cmd_check(&tmp);
-	else if (act == ACT_STATUS)
-		cmd_status(&tmp);
-	else if (act == ACT_STOP)
-		cmd_stop(&tmp);
-	pause_screen();
-	ui_enter();
+	if (capture_fn(act_job_run, &job, buf, sizeof buf) < 0) {
+		show_box(2, act_name(act), "Could not collect the result.");
+		return;
+	}
+	kind = 1;
+	if (job.rc != 0 || strstr(buf, "missing") || strstr(buf, "cannot") || strstr(buf, "not found"))
+		kind = 2;
+	else if (strstr(buf, "no USB"))
+		kind = 4;
+	else if (job.act == ACT_CHECK)
+		kind = 3;
+	show_box(kind, act_name(act), buf);
 }
 
 int ui_main(struct cfg *c, const char *argv0) {
 	int cursor = 0;
 	int nrows = ACT_N + SET_N;
-	char status[96] = "up and down move, left and right change the line";
 	if (ui_enter() != 0) {
 		fprintf(stderr, "carrier: the menu needs a terminal\n");
 		return 1;
@@ -399,19 +584,31 @@ int ui_main(struct cfg *c, const char *argv0) {
 		if (cursor >= start + win)
 			start = cursor - win + 1;
 		printf("\033[H\033[J");
-		draw_line(1, 0, cols, " carrier by: gelaxiz");
+		printf("\033[1;1H\033[1;36m carrier\033[0m by: gelaxiz\033[K");
+		if (notice_kind) {
+			const char *nc = notice_kind == 2 ? "\033[41;37m" : notice_kind == 3 ? "\033[42;30m" : "\033[44;37m";
+			printf("\033[2;1H%s %s \033[0m\033[K", nc, notice);
+		}
 		for (i = start; i < nrows && y < rows - 1; i++, y++) {
 			if (i < ACT_N)
 				snprintf(line, sizeof line, " %c %s", i == cursor ? '>' : ' ', act_name(i));
 			else {
-				set_value(c, i - ACT_N, value, sizeof value);
-				snprintf(line, sizeof line, " %c %-12s %s", i == cursor ? '>' : ' ', set_label(i - ACT_N), value);
+				int si = i - ACT_N;
+				const char *vc = "";
+				set_value(c, si, value, sizeof value);
+				if (! (i == cursor)) {
+					if (si == SET_NET)
+						vc = c->net_full ? "\033[32m" : "\033[33m";
+					else if (si == SET_DEVICE)
+						vc = "\033[36m";
+				}
+				snprintf(line, sizeof line, " %c %-12s %s%s\033[0m", i == cursor ? '>' : ' ', set_label(si), vc, value);
 			}
 			draw_line(y, i == cursor, cols, line);
 		}
 		hint_for(cursor, hint, sizeof hint);
 		snprintf(line, sizeof line, " %s", hint);
-		draw_line(rows - 1, 0, cols, " arrows move and change    enter runs or edits    q quits");
+		printf("\033[%d;1H\033[2m arrows move and change    enter runs or edits    q quits\033[0m\033[K", rows - 1);
 		draw_line(rows, 0, cols, line);
 		fflush(stdout);
 		{
@@ -431,10 +628,9 @@ int ui_main(struct cfg *c, const char *argv0) {
 			else if ((key == KEY_LEFT || key == KEY_RIGHT) && cursor >= ACT_N) {
 				adjust(c, cursor - ACT_N, key == KEY_RIGHT ? 1 : -1);
 				if (save_config(c) == 0)
-					snprintf(status, sizeof status, "saved");
+					set_notice(3, "Saved.");
 				else
-					snprintf(status, sizeof status, "could not save");
-				(void)status;
+					set_notice(2, "Could not save the settings.");
 			} else if (key == KEY_ENTER && cursor < ACT_N)
 				do_action(c, cursor, argv0);
 			else if (key == KEY_ENTER && set_text(cursor - ACT_N)) {
