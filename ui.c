@@ -283,7 +283,7 @@ static void show_box(int kind, const char *title, const char *body) {
 
 static const char *act_name(int i) {
 	static const char *names[] = {
-		"Start", "Devices", "Windows setup", "Check", "Status", "Stop"
+		"Start", "Devices", "Windows setup", "Check", "Status"
 	};
 	return names[i];
 }
@@ -352,7 +352,6 @@ static const struct menu_row menu[] = {
 	{RK_ACT, ACT_SETUP, 0},
 	{RK_ACT, ACT_CHECK, 0},
 	{RK_ACT, ACT_STATUS, 0},
-	{RK_ACT, ACT_STOP, 0},
 	{RK_HEAD, 0, "Settings"},
 	{RK_SET, SET_DEVICE, 0},
 	{RK_SET, SET_NET, 0},
@@ -588,8 +587,7 @@ static void act_job_run(void *v) {
 	else if (job->act == ACT_STATUS) {
 		cmd_status(&tmp);
 		job->rc = 0;
-	} else
-		job->rc = cmd_stop(&tmp);
+	}
 }
 
 static int run_preflight(struct cfg *c, char *msg, size_t n) {
@@ -842,7 +840,7 @@ static int run_panel(struct cfg *c, const char *argv0) {
 		_exit(cmd_run(&tmp, n, av) == 0 ? 0 : 1);
 	}
 	server_pid = pid;
-	set_notice(3, "Server stays running. Stop ends it. Data shows on the right.");
+	set_notice(3, "Server is on the right. q stops it.");
 	return 0;
 }
 
@@ -887,17 +885,6 @@ static void do_action(struct cfg *c, int act, const char *argv0) {
 	int kind;
 	if (act == ACT_RUN) {
 		run_action(c, argv0);
-		return;
-	}
-	if (act == ACT_STOP) {
-		adopt_server(c);
-		if (!pid_ok(server_pid)) {
-			show_box(1, "Stop", "The server is not running.");
-			return;
-		}
-		stop_server(server_pid);
-		server_pid = 0;
-		set_notice(3, "Server stopped.");
 		return;
 	}
 	if (capture_fn(act_job_run, &job, buf, sizeof buf) < 0) {
@@ -987,7 +974,7 @@ int ui_main(struct cfg *c, const char *argv0) {
 		hint_for(cursor, hint, sizeof hint);
 		snprintf(line, sizeof line, " %s", hint);
 		if (pane) {
-			draw_at(rows - 1, 1, leftw, " arrows move    enter runs    Stop ends the server");
+			draw_at(rows - 1, 1, leftw, " arrows move    enter runs    q stops the server");
 			draw_at(rows, 1, leftw, line);
 			draw_server(c, rows, split + 1, cols - split);
 		} else {
@@ -1007,8 +994,15 @@ int ui_main(struct cfg *c, const char *argv0) {
 				cursor = step_row(cursor, -1);
 			else if (key == KEY_DOWN)
 				cursor = step_row(cursor, 1);
-			else if (key == 'q' || key == 'Q')
-				break;
+			else if (key == 'q' || key == 'Q') {
+				adopt_server(c);
+				if (pid_ok(server_pid)) {
+					stop_server(server_pid);
+					server_pid = 0;
+					set_notice(3, "Server stopped. Press q again to quit.");
+				} else
+					break;
+			}
 			else if ((key == KEY_LEFT || key == KEY_RIGHT) && menu[cursor].kind == RK_SET) {
 				adjust(c, menu[cursor].id, key == KEY_RIGHT ? 1 : -1);
 				if (menu[cursor].id == SET_DNS1)
