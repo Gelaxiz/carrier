@@ -261,7 +261,7 @@ static void show_box(int kind, const char *title, const char *body) {
 
 static const char *act_name(int i) {
 	static const char *names[] = {
-		"Run", "Devices", "Windows setup", "Check", "Status", "Stop"
+		"Start", "Devices", "Windows setup", "Check", "Status", "Stop"
 	};
 	return names[i];
 }
@@ -510,22 +510,162 @@ static int run_preflight(struct cfg *c, char *msg, size_t n) {
 	return 0;
 }
 
-static void run_action(struct cfg *c, const char *argv0) {
+static void draw_at(int y, int x, int width, const char *text) {
+	int n = (int)strlen(text);
+	int i;
+	if (width < 1)
+		return;
+	if (n > width)
+		n = width;
+	printf("\033[%d;%dH", y, x);
+	fwrite(text, 1, (size_t)n, stdout);
+	for (i = n; i < width; i++)
+		putchar(' ');
+}
+
+static void log_tail(const char *path, char lines[][80], int max, int *count) {
+	FILE *f;
+	char chunk[4096];
+	long sz;
+	size_t n = 0;
+	char *p;
+	int total = 0;
+	*count = 0;
+	f = fopen(path, "r");
+	if (!f)
+		return;
+	if (fseek(f, 0, SEEK_END) == 0) {
+		sz = ftell(f);
+		if (sz > (long)sizeof chunk - 1)
+			fseek(f, sz - (long)sizeof chunk + 1, SEEK_SET);
+		else
+			fseek(f, 0, SEEK_SET);
+	}
+	n = fread(chunk, 1, sizeof chunk - 1, f);
+	fclose(f);
+	chunk[n] = 0;
+	p = chunk;
+	while (*p && total < 200) {
+		char *nl = strchr(p, '\n');
+		if (nl)
+			*nl = 0;
+		if (total >= max) {
+			memmove(lines[0], lines[1], (size_t)(max - 1) * 80);
+			snprintf(lines[max - 1], 80, "%.79s", p);
+		} else {
+			snprintf(lines[total], 80, "%.79s", p);
+			total++;
+		}
+		if (!nl)
+			break;
+		p = nl + 1;
+	}
+	*count = total > max ? max : total;
+}
+
+static int iface_bytes(const char *iface, unsigned long long *rx, unsigned long long *tx) {
+	FILE *f = fopen("/proc/net/dev", "r");
+	char line[256];
+	if (!f)
+		return -1;
+	while (fgets(line, sizeof line, f)) {
+		char *colon = strchr(line, ':');
+		char *name;
+		if (!colon)
+			continue;
+		*colon = 0;
+		name = line;
+		while (*name == ' ')
+			name++;
+		if (strcmp(name, iface) != 0)
+			continue;
+		if (sscanf(colon + 1, "%llu %*u %*u %*u %*u %*u %*u %*u %llu", rx, tx) == 2) {
+			fclose(f);
+			return 0;
+		}
+	}
+	fclose(f);
+	return -1;
+}
+
+static void read_state(const struct cfg *c, char *out, size_t n) {
+	char path[576], peer[32];
+	FILE *f;
+	if (ppp_up() && peer_of_ppp(peer, sizeof peer) == 0) {
+		snprintf(out, n, "up  %s", peer);
+		return;
+	}
+	note_path(c, "carrier.state", path, sizeof path);
+	f = fopen(path, "r");
+	if (!f) {
+		snprintf(out, n, "starting");
+		return;
+	}
+	if (!fgets(out, (int)n, f))
+		snprintf(out, n, "starting");
+	fclose(f);
+	trim(out);
+}
+
+static void draw_server(const struct cfg *c, int rows, int left, int width) {
+	char lines[24][80];
+	char path[576], state[64], value[160];
+	int count = 0, y, i;
+	unsigned long long rx = 0, tx = 0;
+	const char *state_color = "\033[33m";
+	read_state(c, state, sizeof state);
+	if (!strncmp(state, "up", 2))
+		state_color = "\033[32m";
+	else if (!strcmp(state, "stopped"))
+		state_color = "\033[31m";
+	note_path(c, "carrier.log", path, sizeof path);
+	log_tail(path, lines, 24, &count);
+	for (y = 1; y <= rows; y++)
+		draw_at(y, left, width, "");
+	printf("\033[1;%dH\033[36m\u2502\033[0m", left);
+	draw_at(1, left + 1, width - 1, "");
+	printf("\033[1;%dH\033[1;36m server\033[0m", left + 2);
+	snprintf(value, sizeof value, "state   %s%s\033[0m", state_color, state);
+	printf("\033[3;%dH", left + 2);
+	fwrite(value, 1, strlen(value) < (size_t)(width - 3) ? strlen(value) : (size_t)(width - 3), stdout);
+	snprintf(value, sizeof value, "device  %.64s", c->device);
+	draw_at(4, left + 2, width - 3, value);
+	snprintf(value, sizeof value, "link    %s -> %s", c->local_ip, c->peer_ip);
+	draw_at(5, left + 2, width - 3, value);
+	snprintf(value, sizeof value, "dns     %s  %s", c->dns1, c->dns2);
+	draw_at(6, left + 2, width - 3, value);
+	snprintf(value, sizeof value, "net     %s   baud %d", c->net_full ? "full" : "local", c->baud);
+	draw_at(7, left + 2, width - 3, value);
+	if (iface_bytes("ppp0", &rx, &tx) == 0)
+		snprintf(value, sizeof value, "rx %llu   tx %llu", rx, tx);
+	else
+		snprintf(value, sizeof value, "rx --   tx --");
+	draw_at(8, left + 2, width - 3, value);
+	draw_at(9, left + 2, width - 3, "\033[2mlog\033[0m");
+	for (i = 0, y = 10; y <= rows && i < count; i++, y++)
+		draw_at(y, left + 2, width - 3, lines[i]);
+}
+
+static void stop_server(pid_t pid) {
+	int i, status = 0;
+	if (pid <= 0)
+		return;
+	kill(-pid, SIGTERM);
+	for (i = 0; i < 20; i++) {
+		if (waitpid(pid, &status, WNOHANG) == pid)
+			return;
+		poll(&(struct pollfd){.fd = 0, .events = 0}, 1, 50);
+	}
+	kill(-pid, SIGKILL);
+	waitpid(pid, &status, 0);
+}
+
+static int run_panel(struct cfg *c, const char *argv0) {
 	struct cfg tmp = *c;
-	char msg[240];
 	char *av[8];
-	int n = 0, rc;
-	if (run_preflight(c, msg, sizeof msg) != 0) {
-		show_box(2, "Run", msg);
-		return;
-	}
-	if (save_config(c) != 0) {
-		show_box(2, "Run", "Could not save carrier.conf.");
-		return;
-	}
-	ui_restore();
-	printf("\033[?25h\033[1;32mcarrier\033[0m answering. Leave this screen until the call ends.\n");
-	fflush(stdout);
+	char logpath[576];
+	int n = 0, status = 0;
+	pid_t pid;
 	av[n++] = (char *)argv0;
 	av[n++] = "run";
 	av[n++] = "--config";
@@ -535,12 +675,91 @@ static void run_action(struct cfg *c, const char *argv0) {
 	if (c->force)
 		av[n++] = "--force";
 	av[n] = NULL;
-	rc = cmd_run(&tmp, n, av);
-	ui_enter();
-	if (rc != 0)
-		show_box(2, "Run", "The call stopped because of an error.");
+	note_path(c, "carrier.log", logpath, sizeof logpath);
+	pid = fork();
+	if (pid < 0) {
+		show_box(2, "Start", "Could not start the server.");
+		return 1;
+	}
+	if (pid == 0) {
+		int fd;
+		setsid();
+		fd = open(logpath, O_WRONLY | O_CREAT | O_APPEND, 0644);
+		if (fd >= 0) {
+			dup2(fd, 1);
+			dup2(fd, 2);
+			if (fd > 2)
+				close(fd);
+		}
+		_exit(cmd_run(&tmp, n, av) == 0 ? 0 : 1);
+	}
+	while (!g_stop) {
+		int rows, cols, split, key, got;
+		term_size(&rows, &cols);
+		split = cols / 2;
+		if (split < 28)
+			split = cols > 20 ? 20 : cols;
+		printf("\033[H\033[J");
+		printf("\033[1;1H\033[1;36m carrier\033[0m by: gelaxiz");
+		printf("\033[3;2H\033[1;32mStart\033[0m is running");
+		printf("\033[5;2HThe server status");
+		printf("\033[6;2His on the right.");
+		printf("\033[%d;2H\033[2mq stops the server\033[0m", rows - 1);
+		draw_server(c, rows, split + 1, cols - split);
+		fflush(stdout);
+		key = read_key();
+		got = waitpid(pid, &status, WNOHANG);
+		if (got == pid) {
+			pid = 0;
+			break;
+		}
+		if (key == 'q' || key == KEY_ESC || g_stop)
+			break;
+	}
+	if (pid > 0)
+		stop_server(pid);
+	if (g_stop)
+		return 1;
+	if (WIFEXITED(status) && WEXITSTATUS(status) != 0)
+		show_box(2, "Start", "The server stopped because of an error.");
 	else
-		show_box(3, "Run", "The call ended.");
+		set_notice(3, "Server stopped.");
+	return 0;
+}
+
+static void run_action(struct cfg *c, const char *argv0) {
+	char msg[240];
+	char *av[12];
+	int n = 0;
+	if (run_preflight(c, msg, sizeof msg) != 0) {
+		show_box(2, "Start", msg);
+		return;
+	}
+	if (save_config(c) != 0) {
+		show_box(2, "Start", "Could not save carrier.conf.");
+		return;
+	}
+	if (geteuid() != 0 && c->sudo_auto) {
+		ui_restore();
+		av[n++] = "sudo";
+		av[n++] = "--";
+		av[n++] = (char *)argv0;
+		av[n++] = "ui";
+		av[n++] = "--start";
+		av[n++] = "--config";
+		av[n++] = c->config_path;
+		av[n++] = "--dir";
+		av[n++] = c->dir;
+		if (c->force)
+			av[n++] = "--force";
+		av[n] = NULL;
+		execvp("sudo", av);
+		perror("sudo");
+		ui_enter();
+		show_box(2, "Start", "sudo did not start.");
+		return;
+	}
+	run_panel(c, argv0);
 }
 
 static void do_action(struct cfg *c, int act, const char *argv0) {
@@ -573,6 +792,10 @@ int ui_main(struct cfg *c, const char *argv0) {
 		return 1;
 	}
 	signal(SIGWINCH, on_winch);
+	if (c->start_now) {
+		c->start_now = 0;
+		run_action(c, argv0);
+	}
 	while (!g_stop) {
 		int rows, cols, i, win, start, y = 3;
 		char line[192], value[96], hint[96];

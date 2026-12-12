@@ -54,6 +54,7 @@ struct cfg {
 	char dir[512];
 	char config_path[576];
 	int force;
+	int start_now;
 };
 
 extern volatile sig_atomic_t g_stop;

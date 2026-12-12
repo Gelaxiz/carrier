@@ -98,6 +98,10 @@ static int parse_args(struct cfg *c, int argc, char **argv, char *cmd, size_t cm
 			c->force = 1;
 			continue;
 		}
+		if (!strcmp(a, "--start")) {
+			c->start_now = 1;
+			continue;
+		}
 		if (!strncmp(a, "--", 2)) {
 			char *eq = strchr(a, '=');
 			if (eq) {
