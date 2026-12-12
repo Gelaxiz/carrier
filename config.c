@@ -15,6 +15,7 @@ void cfg_defaults(struct cfg *c) {
 	snprintf(c->user, sizeof c->user, "guest");
 	snprintf(c->password, sizeof c->password, "guest");
 	snprintf(c->asyncmap, sizeof c->asyncmap, "0");
+	c->vj = 1;
 	c->accomp = 1;
 	c->pcomp = 1;
 	snprintf(c->phone, sizeof c->phone, "any");
