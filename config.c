@@ -198,6 +198,46 @@ int cfg_ok(const struct cfg *c) {
 	return 0;
 }
 
+int save_config(const struct cfg *c) {
+	FILE *f;
+	const char *path = c->config_path[0] ? c->config_path : "carrier.conf";
+	f = fopen(path, "w");
+	if (!f)
+		return -1;
+	fprintf(f, "# carrier settings. One key per line.\n");
+	fprintf(f, "device %s\n", c->device);
+	fprintf(f, "baud %d\n", c->baud);
+	fprintf(f, "local-ip %s\n", c->local_ip);
+	fprintf(f, "peer-ip %s\n", c->peer_ip);
+	fprintf(f, "dns1 %s\n", c->dns1);
+	fprintf(f, "dns2 %s\n", c->dns2);
+	fprintf(f, "mtu %d\n", c->mtu);
+	fprintf(f, "mru %d\n", c->mru);
+	fprintf(f, "net %s\n", c->net_full ? "full" : "local");
+	fprintf(f, "auth %s\n", c->auth_pap ? "pap" : "none");
+	fprintf(f, "user %s\n", c->user);
+	fprintf(f, "password %s\n", c->password);
+	fprintf(f, "asyncmap %s\n", c->asyncmap);
+	fprintf(f, "vj %s\n", c->vj ? "yes" : "no");
+	fprintf(f, "ccp %s\n", c->ccp ? "yes" : "no");
+	fprintf(f, "bsdcomp %s\n", c->bsdcomp ? "yes" : "no");
+	fprintf(f, "deflate %s\n", c->deflate ? "yes" : "no");
+	fprintf(f, "accomp %s\n", c->accomp ? "yes" : "no");
+	fprintf(f, "pcomp %s\n", c->pcomp ? "yes" : "no");
+	fprintf(f, "echo %d\n", c->echo);
+	fprintf(f, "idle %d\n", c->idle);
+	fprintf(f, "flow %s\n", c->crtscts ? "crtscts" : "none");
+	fprintf(f, "phone %s\n", c->phone);
+	fprintf(f, "debug %s\n", c->debug ? "yes" : "no");
+	fprintf(f, "persist %s\n", c->persist ? "yes" : "no");
+	fprintf(f, "clamp-mss %s\n", c->clamp_mss ? "yes" : "no");
+	fprintf(f, "max-minutes %d\n", c->max_minutes);
+	fprintf(f, "sudo %s\n", c->sudo_auto ? "auto" : "no");
+	if (fclose(f) != 0)
+		return -1;
+	return 0;
+}
+
 void print_config(const struct cfg *c) {
 	printf("device %s\n", c->device);
 	printf("baud %d\n", c->baud);

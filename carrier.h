@@ -69,10 +69,12 @@ void note(const char *s);
 void cfg_defaults(struct cfg *c);
 int apply_key(struct cfg *c, const char *key, const char *val);
 int load_config(struct cfg *c, const char *path);
+int save_config(const struct cfg *c);
 int cfg_ok(const struct cfg *c);
 void print_config(const struct cfg *c);
 
 int list_devices(void);
+int device_names(char names[][32], int cap);
 int resolve_device(struct cfg *c);
 
 int open_port(const char *path, int baud);
@@ -86,7 +88,15 @@ void rules_clear(const struct cfg *c);
 void nat_apply(const struct cfg *c, const char *peer);
 void write_state(const struct cfg *c, const char *state);
 
+void print_setup(const struct cfg *c);
+void print_help(void);
+void dry_ppp(const struct cfg *c);
+int cmd_status(const struct cfg *c);
+int cmd_stop(const struct cfg *c);
+int cmd_check(struct cfg *c);
+int cmd_run(struct cfg *c, int argc, char **argv);
 int serve(struct cfg *c, int port, int test);
 int self_test(struct cfg *c);
+int ui_main(struct cfg *c, const char *argv0);
 
 #endif

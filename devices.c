@@ -41,6 +41,30 @@ static int usb_id(const char *tty, char *id, size_t idn, char *product, size_t p
 	return -1;
 }
 
+static int name_cmp(const void *a, const void *b) {
+	return strcmp((const char *)a, (const char *)b);
+}
+
+int device_names(char names[][32], int cap) {
+	DIR *d = opendir("/sys/class/tty");
+	struct dirent *e;
+	int n = 0;
+	if (!d || cap < 1)
+		return 0;
+	while ((e = readdir(d))) {
+		if (strncmp(e->d_name, "ttyUSB", 6) && strncmp(e->d_name, "ttyACM", 6))
+			continue;
+		if (strlen(e->d_name) >= 32 || n >= cap)
+			continue;
+		snprintf(names[n], 32, "%s", e->d_name);
+		n++;
+	}
+	closedir(d);
+	if (n > 1)
+		qsort(names, (size_t)n, 32, name_cmp);
+	return n;
+}
+
 int list_devices(void) {
 	DIR *d = opendir("/sys/class/tty");
 	struct dirent *e;

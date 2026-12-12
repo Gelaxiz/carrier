@@ -1,6 +1,6 @@
 #include "carrier.h"
 
-static void print_setup(const struct cfg *c) {
+void print_setup(const struct cfg *c) {
 	printf("carrier by: gelaxiz\n\n");
 	printf("Windows setup for this carrier folder\n\n");
 	printf("1. On the Linux computer, run: carrier devices\n");
@@ -33,11 +33,13 @@ static void print_setup(const struct cfg *c) {
 	printf("   A page on this computer is http://%s/ if a web server is running there.\n", c->local_ip);
 }
 
-static void print_help(void) {
+void print_help(void) {
 	printf("carrier by: gelaxiz\n\n");
 	printf("Portable serial PPP host. All of its files stay in one folder.\n\n");
-	printf("Usage: carrier <command> [options]\n\n");
+	printf("Usage: carrier [command] [options]\n");
+	printf("With no command, a menu opens. Move with the arrow keys.\n\n");
 	printf("Commands:\n");
+	printf("  ui          Open the arrow-key menu\n");
 	printf("  run         Answer calls and start PPP\n");
 	printf("  devices     List USB serial devices\n");
 	printf("  setup       Show Windows setup steps for the current settings\n");
@@ -124,12 +126,10 @@ static int parse_args(struct cfg *c, int argc, char **argv, char *cmd, size_t cm
 		fprintf(stderr, "carrier: unknown option %s\n", a);
 		return -1;
 	}
-	if (!cmd[0])
-		snprintf(cmd, cmdn, "help");
 	return 0;
 }
 
-static void dry_ppp(const struct cfg *c) {
+void dry_ppp(const struct cfg *c) {
 	printf("/usr/sbin/pppd <pty> %d %s local %s passive %s noipv6",
 	       c->baud, c->auth_pap ? "require-pap" : "noauth",
 	       c->crtscts ? "crtscts" : "nocrtscts", c->ccp ? "" : "noccp");
@@ -176,7 +176,7 @@ static int pid_alive(const char *path, int *pid) {
 	return 1;
 }
 
-static int cmd_status(const struct cfg *c) {
+int cmd_status(const struct cfg *c) {
 	char path[512], state[64] = "unknown";
 	FILE *f;
 	int pid = 0;
@@ -202,7 +202,7 @@ static int cmd_status(const struct cfg *c) {
 	return 0;
 }
 
-static int cmd_stop(const struct cfg *c) {
+int cmd_stop(const struct cfg *c) {
 	char path[512];
 	int pid = 0;
 	note_path(c, "carrier.pid", path, sizeof path);
@@ -218,7 +218,7 @@ static int cmd_stop(const struct cfg *c) {
 	return 0;
 }
 
-static int cmd_check(struct cfg *c) {
+int cmd_check(struct cfg *c) {
 	int rc = 0;
 	printf("carrier by: gelaxiz\n");
 	if (access("/usr/sbin/pppd", X_OK) != 0) {
@@ -270,7 +270,7 @@ static int ensure_root(struct cfg *c, int argc, char **argv) {
 	return -1;
 }
 
-static int cmd_run(struct cfg *c, int argc, char **argv) {
+int cmd_run(struct cfg *c, int argc, char **argv) {
 	char logpath[512];
 	int port;
 	if (resolve_device(c) != 0)
@@ -342,6 +342,15 @@ int main(int argc, char **argv) {
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
 	signal(SIGPIPE, SIG_IGN);
+	if (!cmd[0]) {
+		if (!isatty(0) || !isatty(1)) {
+			print_help();
+			return 0;
+		}
+		return ui_main(&c, argv[0]);
+	}
+	if (!strcmp(cmd, "ui"))
+		return ui_main(&c, argv[0]);
 	if (!strcmp(cmd, "help") || !strcmp(cmd, "--help") || !strcmp(cmd, "-h")) {
 		print_help();
 		return 0;
