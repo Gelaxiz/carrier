@@ -1,0 +1,8 @@
+/carrier
+*.o
+*.log
+*.pid
+*.state
+*.rules
+*.pap-secrets
+*.chap-secrets
