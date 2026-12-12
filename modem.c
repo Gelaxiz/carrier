@@ -1,7 +1,7 @@
 #include "carrier.h"
 
 struct q {
-	unsigned char b[8192];
+	unsigned char b[65536];
 	int n;
 };
 
@@ -225,13 +225,10 @@ int serve(struct cfg *c, int port, int test) {
 		int nf = 0;
 		unsigned char tmp[512];
 		ssize_t n;
-		if (qflush(r.port, &r.to_port) < 0) {
+		if (qflush(r.port, &r.to_port) < 0)
 			note("write failed");
-			break;
-		}
-		if (r.master >= 0 && qflush(r.master, &r.to_ppp) < 0) {
-			end_ppp(&r, 1);
-		}
+		if (r.master >= 0 && qflush(r.master, &r.to_ppp) < 0)
+			note("write failed");
 		fds[nf].fd = r.port;
 		fds[nf].events = POLLIN;
 		nf++;
@@ -240,7 +237,7 @@ int serve(struct cfg *c, int port, int test) {
 			fds[nf].events = POLLIN;
 			nf++;
 		}
-		if (poll(fds, (nfds_t)nf, test ? 200 : 200) < 0) {
+		if (poll(fds, (nfds_t)nf, test ? 200 : 50) < 0) {
 			if (errno == EINTR)
 				continue;
 			break;

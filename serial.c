@@ -43,8 +43,7 @@ int open_port(const char *path, int baud) {
 int open_pty(char *slave, size_t slen, int baud) {
 	int m = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
 	char *name;
-	int s;
-	struct termios t;
+	(void)baud;
 	if (m < 0)
 		return -1;
 	if (grantpt(m) != 0 || unlockpt(m) != 0) {
@@ -57,15 +56,5 @@ int open_pty(char *slave, size_t slen, int baud) {
 		return -1;
 	}
 	snprintf(slave, slen, "%s", name);
-	s = open(slave, O_RDWR | O_NOCTTY);
-	if (s >= 0) {
-		if (tcgetattr(s, &t) == 0) {
-			cfmakeraw(&t);
-			cfsetispeed(&t, baud_speed(baud));
-			cfsetospeed(&t, baud_speed(baud));
-			tcsetattr(s, TCSANOW, &t);
-		}
-		close(s);
-	}
 	return m;
 }

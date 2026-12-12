@@ -802,7 +802,6 @@ static void stop_server(pid_t pid) {
 }
 
 static int run_panel(struct cfg *c, const char *argv0) {
-	struct cfg tmp = *c;
 	char *av[8];
 	char logpath[576];
 	int n = 0;
@@ -828,8 +827,19 @@ static int run_panel(struct cfg *c, const char *argv0) {
 		return 1;
 	}
 	if (pid == 0) {
+		char exe[512];
+		ssize_t elen;
 		int fd;
 		setsid();
+		signal(SIGINT, SIG_DFL);
+		signal(SIGTERM, SIG_DFL);
+		signal(SIGWINCH, SIG_DFL);
+		signal(SIGPIPE, SIG_IGN);
+		elen = readlink("/proc/self/exe", exe, sizeof exe - 1);
+		if (elen > 0) {
+			exe[elen] = 0;
+			av[0] = exe;
+		}
 		fd = open(logpath, O_WRONLY | O_CREAT | O_APPEND, 0644);
 		if (fd >= 0) {
 			dup2(fd, 1);
@@ -837,7 +847,8 @@ static int run_panel(struct cfg *c, const char *argv0) {
 			if (fd > 2)
 				close(fd);
 		}
-		_exit(cmd_run(&tmp, n, av) == 0 ? 0 : 1);
+		execv(av[0], av);
+		_exit(127);
 	}
 	server_pid = pid;
 	set_notice(3, "Server is on the right. q stops it.");

@@ -92,8 +92,7 @@ pid_t start_ppp(const struct cfg *c, const char *slave, int portfd, int master) 
 		av[n++] = "asyncmap";
 		av[n++] = (char *)c->asyncmap;
 		av[n++] = "nodetach";
-		if (c->debug)
-			av[n++] = "debug";
+		av[n++] = "debug";
 		av[n++] = "logfile";
 		av[n++] = logfile;
 		av[n++] = NULL;
