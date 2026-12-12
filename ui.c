@@ -684,6 +684,12 @@ static void log_tail(const char *path, char lines[][80], int max, int *count) {
 		char *nl = strchr(p, '\n');
 		if (nl)
 			*nl = 0;
+		if (strstr(p, "CCP terminated") || strstr(p, "Compression disabled")) {
+			if (!nl)
+				break;
+			p = nl + 1;
+			continue;
+		}
 		if (total >= max) {
 			memmove(lines[0], lines[1], (size_t)(max - 1) * 80);
 			snprintf(lines[max - 1], 80, "%.79s", p);
