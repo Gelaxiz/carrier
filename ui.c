@@ -11,9 +11,21 @@ enum {
 	KEY_BACK
 };
 
+enum {
+	SET_DEVICE, SET_BAUD, SET_LOCAL, SET_PEER, SET_DNS1, SET_DNS2,
+	SET_MTU, SET_MRU, SET_NET, SET_AUTH, SET_USER, SET_PASS,
+	SET_MAP, SET_VJ, SET_CCP, SET_BSD, SET_DEFLATE, SET_ACCOMP, SET_PCOMP,
+	SET_ECHO, SET_IDLE, SET_FLOW, SET_PHONE, SET_DEBUG, SET_PERSIST,
+	SET_CLAMP, SET_MINUTES, SET_SUDO, SET_FORCE, SET_N
+};
+
+enum { ACT_RUN, ACT_DEVICES, ACT_SETUP, ACT_CHECK, ACT_STATUS, ACT_STOP, ACT_N };
+
 static struct termios ui_old;
 static int ui_raw;
 static volatile sig_atomic_t ui_winch;
+static unsigned char kb[64];
+static int kb_len, kb_pos;
 
 static void on_winch(int sig) {
 	(void)sig;
@@ -29,11 +41,12 @@ static void ui_restore(void) {
 }
 
 static int ui_enter(void) {
+	struct termios raw;
 	if (!isatty(0) || !isatty(1))
 		return -1;
 	if (tcgetattr(0, &ui_old) != 0)
 		return -1;
-	struct termios raw = ui_old;
+	raw = ui_old;
 	raw.c_lflag &= ~(tcflag_t)(ICANON | ECHO);
 	raw.c_cc[VMIN] = 0;
 	raw.c_cc[VTIME] = 0;
@@ -41,15 +54,29 @@ static int ui_enter(void) {
 		return -1;
 	write(1, "\033[?1049h\033[?25l", 14);
 	ui_raw = 1;
+	kb_len = kb_pos = 0;
 	return 0;
 }
 
-static int read_key(void) {
-	unsigned char b;
+static int take(int wait_ms) {
 	struct pollfd p = {.fd = 0, .events = POLLIN};
-	if (poll(&p, 1, 200) <= 0)
-		return KEY_NONE;
-	if (read(0, &b, 1) != 1)
+	if (kb_pos < kb_len)
+		return kb[kb_pos++];
+	if (poll(&p, 1, wait_ms) <= 0)
+		return -1;
+	kb_pos = 0;
+	kb_len = (int)read(0, kb, sizeof kb);
+	if (kb_len <= 0) {
+		kb_len = 0;
+		return -1;
+	}
+	return kb[kb_pos++];
+}
+
+static int read_key(void) {
+	int b = take(200);
+	int n1, n2;
+	if (b < 0)
 		return KEY_NONE;
 	if (b == '\r' || b == '\n')
 		return KEY_ENTER;
@@ -57,21 +84,21 @@ static int read_key(void) {
 		return KEY_BACK;
 	if (b != 27)
 		return b;
-	if (poll(&p, 1, 30) <= 0)
+	n1 = take(80);
+	if (n1 < 0)
 		return KEY_ESC;
-	if (read(0, &b, 1) != 1)
-		return KEY_ESC;
-	if (b != '[' && b != 'O')
-		return KEY_ESC;
-	if (read(0, &b, 1) != 1)
-		return KEY_ESC;
-	if (b == 'A')
+	if (n1 != '[' && n1 != 'O')
+		return KEY_NONE;
+	n2 = take(80);
+	while ((n2 >= '0' && n2 <= '9') || n2 == ';')
+		n2 = take(80);
+	if (n2 == 'A')
 		return KEY_UP;
-	if (b == 'B')
+	if (n2 == 'B')
 		return KEY_DOWN;
-	if (b == 'C')
+	if (n2 == 'C')
 		return KEY_RIGHT;
-	if (b == 'D')
+	if (n2 == 'D')
 		return KEY_LEFT;
 	return KEY_NONE;
 }
@@ -102,41 +129,21 @@ static void draw_line(int y, int sel, int cols, const char *text) {
 }
 
 static void pause_screen(void) {
-	int key;
-	printf("\npress enter to return to the menu\n");
+	printf("\npress enter to return\n");
 	fflush(stdout);
 	for (;;) {
-		key = read_key();
+		int key = read_key();
 		if (key == KEY_ENTER || key == 'q' || key == KEY_ESC || g_stop)
 			break;
 	}
 }
 
-static const char *menu_items[] = {
-	"Run", "Devices", "Windows setup", "Check", "Settings", "Status",
-	"Stop", "Dry run", "Self-test", "Help", "Quit"
-};
-static const char *menu_hints[] = {
-	"Answer the modem and start PPP",
-	"List USB serial adapters",
-	"Show the Windows dial-up steps",
-	"Check pppd, the device, and root",
-	"Change options. Left and right adjust a value",
-	"Show whether carrier is running",
-	"Stop carrier in this folder",
-	"Show the PPP command without opening the port",
-	"Test the modem answers on a local pty",
-	"Show the command list",
-	"Leave the menu"
-};
-
-enum {
-	SET_DEVICE, SET_BAUD, SET_LOCAL, SET_PEER, SET_DNS1, SET_DNS2,
-	SET_MTU, SET_MRU, SET_NET, SET_AUTH, SET_USER, SET_PASS,
-	SET_MAP, SET_VJ, SET_CCP, SET_BSD, SET_DEFLATE, SET_ACCOMP, SET_PCOMP,
-	SET_ECHO, SET_IDLE, SET_FLOW, SET_PHONE, SET_DEBUG, SET_PERSIST,
-	SET_CLAMP, SET_MINUTES, SET_SUDO, SET_FORCE, SET_SAVE, SET_BACK, SET_N
-};
+static const char *act_name(int i) {
+	static const char *names[] = {
+		"Run", "Devices", "Windows setup", "Check", "Status", "Stop"
+	};
+	return names[i];
+}
 
 static const char *set_label(int i) {
 	static const char *names[] = {
@@ -144,7 +151,7 @@ static const char *set_label(int i) {
 		"mtu", "mru", "net", "auth", "user", "password",
 		"asyncmap", "vj", "ccp", "bsdcomp", "deflate", "accomp", "pcomp",
 		"echo", "idle", "flow", "phone", "debug", "persist",
-		"clamp-mss", "max-minutes", "sudo", "force", "Save", "Back"
+		"clamp-mss", "max-minutes", "sudo", "force"
 	};
 	return names[i];
 }
@@ -184,24 +191,37 @@ static void set_value(const struct cfg *c, int i, char *out, size_t n) {
 	case SET_CLAMP: snprintf(out, n, "%s", c->clamp_mss ? "yes" : "no"); break;
 	case SET_MINUTES: snprintf(out, n, "%d", c->max_minutes); break;
 	case SET_SUDO: snprintf(out, n, "%s", c->sudo_auto ? "auto" : "no"); break;
-	case SET_FORCE: snprintf(out, n, "%s", c->force ? "yes" : "no"); break;
-	case SET_SAVE: snprintf(out, n, "%s", "write carrier.conf"); break;
-	default: snprintf(out, n, "%s", "return to the menu"); break;
+	default: snprintf(out, n, "%s", c->force ? "yes" : "no"); break;
 	}
 }
 
-static void toggle_bool(int *v, int dir) {
-	(void)dir;
-	*v = !*v;
+static void hint_for(int cursor, char *out, size_t n) {
+	if (cursor < ACT_N) {
+		snprintf(out, n, "enter runs %s", act_name(cursor));
+		return;
+	}
+	if (set_text(cursor - ACT_N))
+		snprintf(out, n, "left and right change it, enter types a new value");
+	else
+		snprintf(out, n, "left and right change %s", set_label(cursor - ACT_N));
+}
+
+static void nudge(int *v, int dir, int step, int lo, int hi) {
+	int next = *v + (dir > 0 ? step : -step);
+	if (next < lo)
+		next = lo;
+	if (next > hi)
+		next = hi;
+	*v = next;
 }
 
 static void cycle_baud(struct cfg *c, int dir) {
 	static const int speeds[] = {300, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200};
-	int i, n = 9, at = 4;
-	for (i = 0; i < n; i++)
+	int i, at = 4;
+	for (i = 0; i < 9; i++)
 		if (speeds[i] == c->baud)
 			at = i;
-	at = (at + (dir > 0 ? 1 : n - 1)) % n;
+	at = (at + (dir > 0 ? 1 : 8)) % 9;
 	c->baud = speeds[at];
 }
 
@@ -210,7 +230,7 @@ static void cycle_device(struct cfg *c, int dir) {
 	char items[17][32];
 	int n = device_names(names, 16);
 	int i, at = 0, count = 1;
-	snprintf(items[0], 32, "auto");
+	memcpy(items[0], "auto", 5);
 	for (i = 0; i < n && count < 17; i++) {
 		memcpy(items[count], names[i], 32);
 		count++;
@@ -221,15 +241,6 @@ static void cycle_device(struct cfg *c, int dir) {
 	}
 	at = (at + (dir > 0 ? 1 : count - 1)) % count;
 	snprintf(c->device, sizeof c->device, "%s", items[at]);
-}
-
-static void nudge(int *v, int dir, int step, int lo, int hi) {
-	int next = *v + (dir > 0 ? step : -step);
-	if (next < lo)
-		next = lo;
-	if (next > hi)
-		next = hi;
-	*v = next;
 }
 
 static void adjust(struct cfg *c, int i, int dir) {
@@ -246,17 +257,17 @@ static void adjust(struct cfg *c, int i, int dir) {
 	else if (i == SET_AUTH)
 		c->auth_pap = !c->auth_pap;
 	else if (i == SET_VJ)
-		toggle_bool(&c->vj, dir);
+		c->vj = !c->vj;
 	else if (i == SET_CCP)
-		toggle_bool(&c->ccp, dir);
+		c->ccp = !c->ccp;
 	else if (i == SET_BSD)
-		toggle_bool(&c->bsdcomp, dir);
+		c->bsdcomp = !c->bsdcomp;
 	else if (i == SET_DEFLATE)
-		toggle_bool(&c->deflate, dir);
+		c->deflate = !c->deflate;
 	else if (i == SET_ACCOMP)
-		toggle_bool(&c->accomp, dir);
+		c->accomp = !c->accomp;
 	else if (i == SET_PCOMP)
-		toggle_bool(&c->pcomp, dir);
+		c->pcomp = !c->pcomp;
 	else if (i == SET_ECHO)
 		nudge(&c->echo, dir, 1, 0, 60);
 	else if (i == SET_IDLE)
@@ -269,22 +280,21 @@ static void adjust(struct cfg *c, int i, int dir) {
 		else
 			snprintf(c->phone, sizeof c->phone, "any");
 	} else if (i == SET_DEBUG)
-		toggle_bool(&c->debug, dir);
+		c->debug = !c->debug;
 	else if (i == SET_PERSIST)
-		toggle_bool(&c->persist, dir);
+		c->persist = !c->persist;
 	else if (i == SET_CLAMP)
-		toggle_bool(&c->clamp_mss, dir);
+		c->clamp_mss = !c->clamp_mss;
 	else if (i == SET_MINUTES)
 		nudge(&c->max_minutes, dir, 1, 0, 1440);
 	else if (i == SET_SUDO)
 		c->sudo_auto = !c->sudo_auto;
 	else if (i == SET_FORCE)
-		toggle_bool(&c->force, dir);
+		c->force = !c->force;
 }
 
-static int edit_text(struct cfg *c, int which, char *status, size_t status_n) {
-	char buf[128];
-	char before[128];
+static int edit_text(struct cfg *c, int which) {
+	char buf[128], before[128];
 	int len, key;
 	const char *keyname = set_label(which);
 	set_value(c, which, before, sizeof before);
@@ -296,7 +306,7 @@ static int edit_text(struct cfg *c, int which, char *status, size_t status_n) {
 		term_size(&rows, &cols);
 		printf("\033[H\033[J");
 		draw_line(1, 0, cols, " carrier by: gelaxiz");
-		draw_line(2, 0, cols, " edit value, enter saves it, esc cancels");
+		draw_line(2, 0, cols, " type the value, enter keeps it, esc cancels");
 		snprintf(line, sizeof line, " %s", keyname);
 		draw_line(4, 0, cols, line);
 		snprintf(line, sizeof line, " > %s_", buf);
@@ -312,10 +322,8 @@ static int edit_text(struct cfg *c, int which, char *status, size_t status_n) {
 		if (key == KEY_ENTER) {
 			if (apply_key(c, keyname, buf) != 0 || cfg_ok(c) != 0) {
 				apply_key(c, keyname, before);
-				snprintf(status, status_n, "value was not accepted");
 				return 0;
 			}
-			snprintf(status, status_n, "changed %s", keyname);
 			return 1;
 		}
 		if (key == KEY_BACK && len > 0)
@@ -327,73 +335,6 @@ static int edit_text(struct cfg *c, int which, char *status, size_t status_n) {
 	}
 }
 
-static int settings_screen(struct cfg *c) {
-	int cursor = 0;
-	int dirty = 0;
-	char status[80] = "left and right change the value, enter types text";
-	while (!g_stop) {
-		int rows, cols, i, win, start, y = 4;
-		char value[128], line[256];
-		term_size(&rows, &cols);
-		win = rows - 6;
-		if (win < 3)
-			win = 3;
-		start = 0;
-		if (cursor >= win)
-			start = cursor - win + 1;
-		printf("\033[H\033[J");
-		draw_line(1, 0, cols, " carrier by: gelaxiz");
-		snprintf(line, sizeof line, " settings%s", dirty ? "  (unsaved)" : "");
-		draw_line(2, 0, cols, line);
-		for (i = start; i < SET_N && y < rows - 2; i++, y++) {
-			set_value(c, i, value, sizeof value);
-			if (i == SET_SAVE || i == SET_BACK)
-				snprintf(line, sizeof line, " %c %s", i == cursor ? '>' : ' ', set_label(i));
-			else
-				snprintf(line, sizeof line, " %c %-12s %s", i == cursor ? '>' : ' ', set_label(i), value);
-			draw_line(y, i == cursor, cols, line);
-		}
-		draw_line(rows - 1, 0, cols, " up down move   left right change   enter edit   s save   q back");
-		draw_line(rows, 0, cols, status);
-		fflush(stdout);
-		int key = read_key();
-		if (ui_winch) {
-			ui_winch = 0;
-			continue;
-		}
-		if (key == KEY_NONE)
-			continue;
-		if (key == KEY_UP)
-			cursor = (cursor + SET_N - 1) % SET_N;
-		else if (key == KEY_DOWN)
-			cursor = (cursor + 1) % SET_N;
-		else if (key == 'q' || key == KEY_ESC)
-			return 0;
-		else if (key == 's' || (key == KEY_ENTER && cursor == SET_SAVE)) {
-			if (save_config(c) == 0) {
-				dirty = 0;
-				snprintf(status, sizeof status, "saved %.60s", c->config_path);
-			} else
-				snprintf(status, sizeof status, "could not save the settings");
-		} else if (key == KEY_ENTER && cursor == SET_BACK)
-			return 0;
-		else if ((key == KEY_LEFT || key == KEY_RIGHT) && cursor < SET_SAVE && !set_text(cursor)) {
-			adjust(c, cursor, key == KEY_RIGHT ? 1 : -1);
-			dirty = 1;
-			snprintf(status, sizeof status, "changed %s", set_label(cursor));
-		} else if (key == KEY_ENTER && set_text(cursor)) {
-			if (edit_text(c, cursor, status, sizeof status) < 0)
-				return -1;
-			dirty = 1;
-		} else if ((key == KEY_LEFT || key == KEY_RIGHT) && (cursor == SET_DEVICE || cursor == SET_PHONE)) {
-			adjust(c, cursor, key == KEY_RIGHT ? 1 : -1);
-			dirty = 1;
-			snprintf(status, sizeof status, "changed %s", set_label(cursor));
-		}
-	}
-	return -1;
-}
-
 static void run_action(struct cfg *c, const char *argv0) {
 	struct cfg tmp = *c;
 	char *av[8];
@@ -401,12 +342,7 @@ static void run_action(struct cfg *c, const char *argv0) {
 	ui_restore();
 	printf("\033[?25h");
 	fflush(stdout);
-	if (save_config(c) != 0) {
-		fprintf(stderr, "carrier: could not save settings\n");
-		pause_screen();
-		ui_enter();
-		return;
-	}
+	save_config(c);
 	av[n++] = (char *)argv0;
 	av[n++] = "run";
 	av[n++] = "--config";
@@ -421,83 +357,91 @@ static void run_action(struct cfg *c, const char *argv0) {
 	ui_enter();
 }
 
+static void do_action(struct cfg *c, int act, const char *argv0) {
+	struct cfg tmp = *c;
+	if (act == ACT_RUN) {
+		run_action(c, argv0);
+		return;
+	}
+	ui_restore();
+	printf("\033[?25h");
+	if (act == ACT_DEVICES)
+		list_devices();
+	else if (act == ACT_SETUP)
+		print_setup(&tmp);
+	else if (act == ACT_CHECK)
+		cmd_check(&tmp);
+	else if (act == ACT_STATUS)
+		cmd_status(&tmp);
+	else if (act == ACT_STOP)
+		cmd_stop(&tmp);
+	pause_screen();
+	ui_enter();
+}
+
 int ui_main(struct cfg *c, const char *argv0) {
 	int cursor = 0;
+	int nrows = ACT_N + SET_N;
+	char status[96] = "up and down move, left and right change the line";
 	if (ui_enter() != 0) {
 		fprintf(stderr, "carrier: the menu needs a terminal\n");
 		return 1;
 	}
 	signal(SIGWINCH, on_winch);
 	while (!g_stop) {
-		int rows, cols, i, win, start, y = 4;
-		char line[160];
-		int items = (int)(sizeof menu_items / sizeof menu_items[0]);
+		int rows, cols, i, win, start, y = 3;
+		char line[192], value[96], hint[96];
 		term_size(&rows, &cols);
-		win = rows - 6;
+		win = rows - 5;
 		if (win < 3)
 			win = 3;
 		start = 0;
-		if (cursor >= win)
+		if (cursor >= start + win)
 			start = cursor - win + 1;
 		printf("\033[H\033[J");
 		draw_line(1, 0, cols, " carrier by: gelaxiz");
-		draw_line(2, 0, cols, " serial PPP host");
-		for (i = start; i < items && y < rows - 2; i++, y++) {
-			snprintf(line, sizeof line, " %c %s", i == cursor ? '>' : ' ', menu_items[i]);
+		for (i = start; i < nrows && y < rows - 1; i++, y++) {
+			if (i < ACT_N)
+				snprintf(line, sizeof line, " %c %s", i == cursor ? '>' : ' ', act_name(i));
+			else {
+				set_value(c, i - ACT_N, value, sizeof value);
+				snprintf(line, sizeof line, " %c %-12s %s", i == cursor ? '>' : ' ', set_label(i - ACT_N), value);
+			}
 			draw_line(y, i == cursor, cols, line);
 		}
-		snprintf(line, sizeof line, " %s", menu_hints[cursor]);
-		draw_line(rows - 1, 0, cols, " up down move   enter open   q quit");
+		hint_for(cursor, hint, sizeof hint);
+		snprintf(line, sizeof line, " %s", hint);
+		draw_line(rows - 1, 0, cols, " arrows move and change    enter runs or edits    q quits");
 		draw_line(rows, 0, cols, line);
 		fflush(stdout);
-		int key = read_key();
-		if (ui_winch) {
-			ui_winch = 0;
-			continue;
-		}
-		if (key == KEY_NONE)
-			continue;
-		if (key == KEY_UP)
-			cursor = (cursor + items - 1) % items;
-		else if (key == KEY_DOWN)
-			cursor = (cursor + 1) % items;
-		else if (key == 'q' || key == KEY_ESC)
-			break;
-		else if (key == KEY_ENTER) {
-			struct cfg tmp;
-			if (cursor == 10)
+		{
+			int key = read_key();
+			if (ui_winch) {
+				ui_winch = 0;
+				continue;
+			}
+			if (key == KEY_NONE || key == KEY_ESC)
+				continue;
+			if (key == KEY_UP && cursor > 0)
+				cursor--;
+			else if (key == KEY_DOWN && cursor + 1 < nrows)
+				cursor++;
+			else if (key == 'q')
 				break;
-			if (cursor == 4) {
-				settings_screen(c);
-				continue;
-			}
-			if (cursor == 0) {
-				run_action(c, argv0);
-				continue;
-			}
-			ui_restore();
-			printf("\033[?25h");
-			tmp = *c;
-			if (cursor == 1)
-				list_devices();
-			else if (cursor == 2)
-				print_setup(&tmp);
-			else if (cursor == 3)
-				cmd_check(&tmp);
-			else if (cursor == 5)
-				cmd_status(&tmp);
-			else if (cursor == 6)
-				cmd_stop(&tmp);
-			else if (cursor == 7) {
-				printf("carrier by: gelaxiz\n");
-				dry_ppp(&tmp);
-			} else if (cursor == 8)
-				self_test(&tmp);
-			else if (cursor == 9)
-				print_help();
-			if (cursor != 0)
-				pause_screen();
-			ui_enter();
+			else if ((key == KEY_LEFT || key == KEY_RIGHT) && cursor >= ACT_N) {
+				adjust(c, cursor - ACT_N, key == KEY_RIGHT ? 1 : -1);
+				if (save_config(c) == 0)
+					snprintf(status, sizeof status, "saved");
+				else
+					snprintf(status, sizeof status, "could not save");
+				(void)status;
+			} else if (key == KEY_ENTER && cursor < ACT_N)
+				do_action(c, cursor, argv0);
+			else if (key == KEY_ENTER && set_text(cursor - ACT_N)) {
+				if (edit_text(c, cursor - ACT_N) > 0)
+					save_config(c);
+			} else if (key == KEY_ENTER && cursor >= ACT_N)
+				adjust(c, cursor - ACT_N, 1);
 		}
 	}
 	signal(SIGWINCH, SIG_DFL);
