@@ -35,7 +35,7 @@ You need `gcc`, `pppd`, and `iptables`.
 ./carrier run
 ```
 
-`./carrier` opens a menu. Up and down move. Enter opens the item. In Settings, left and right change a value and enter types text. `s` writes `carrier.conf`. The commands and `--options` still work without the menu.
+`./carrier` opens one list. Up and down move and stop at the ends. Left and right change the selected setting. Enter runs a command or types a value. `q` quits. The commands and `--options` still work without the menu.
 
 `run` needs root because `pppd` creates the network interface. If you are not root, it asks for sudo. Root is not required for `devices`, `setup`, `config`, `dry-run`, or `self-test`.
 
