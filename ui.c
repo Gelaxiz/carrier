@@ -656,7 +656,30 @@ static void log_tail(const char *path, char lines[][80], int max, int *count) {
 	n = fread(chunk, 1, sizeof chunk - 1, f);
 	fclose(f);
 	chunk[n] = 0;
-	p = chunk;
+	{
+		char *scan = chunk;
+		char *last = NULL;
+		while (*scan) {
+			char *nl = strchr(scan, '\n');
+			if (nl)
+				*nl = 0;
+			if (strstr(scan, "port open"))
+				last = scan;
+			if (!nl) {
+				if (last)
+					p = last;
+				else
+					p = chunk;
+				break;
+			}
+			if (last)
+				p = last;
+			scan = nl + 1;
+			*nl = '\n';
+		}
+		if (!last)
+			p = chunk;
+	}
 	while (*p && total < 200) {
 		char *nl = strchr(p, '\n');
 		if (nl)
@@ -790,6 +813,11 @@ static int run_panel(struct cfg *c, const char *argv0) {
 		av[n++] = "--force";
 	av[n] = NULL;
 	note_path(c, "carrier.log", logpath, sizeof logpath);
+	{
+		int wiped = open(logpath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		if (wiped >= 0)
+			close(wiped);
+	}
 	pid = fork();
 	if (pid < 0) {
 		show_box(2, "Start", "Could not start the server.");

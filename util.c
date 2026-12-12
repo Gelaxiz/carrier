@@ -51,6 +51,7 @@ void note(const char *s) {
 	if (g_log) {
 		fprintf(g_log, "%s %s\n", ts, s);
 		fflush(g_log);
+		return;
 	}
 	fprintf(stderr, "%s %s\n", ts, s);
 }
