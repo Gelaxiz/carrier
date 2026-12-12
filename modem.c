@@ -73,9 +73,12 @@ struct run {
 	struct q to_port;
 	struct q to_ppp;
 	int nat_on;
+	int up_noted;
 	time_t ppp_started;
 	char slave[64];
 };
+
+static void nat_bg(struct cfg *c);
 
 static void end_ppp(struct run *r, int hangup) {
 	if (r->ppp > 0) {
@@ -130,6 +133,25 @@ static void begin_ppp(struct run *r) {
 	snprintf(msg, sizeof msg, "ppp %d", (int)r->ppp);
 	note(msg);
 	write_state(r->cfg, "dial");
+	if (!r->test)
+		nat_bg(r->cfg);
+	r->nat_on = 1;
+}
+
+static void nat_bg(struct cfg *c) {
+	pid_t mid = fork();
+	if (mid < 0)
+		return;
+	if (mid == 0) {
+		pid_t worker = fork();
+		if (worker == 0) {
+			if (nat_apply(c, c->peer_ip) != 0)
+				note("internet sharing failed");
+			_exit(0);
+		}
+		_exit(0);
+	}
+	waitpid(mid, NULL, 0);
 }
 
 static void on_at(struct run *r) {
@@ -246,13 +268,10 @@ int serve(struct cfg *c, int port, int test) {
 				end_ppp(&r, 1);
 				if (!c->persist)
 					break;
-			} else if (!r.nat_on) {
+			} else if (!r.up_noted) {
 				char peer[32];
-				peer[0] = 0;
-				if (peer_of_ppp(peer, sizeof peer) != 0 || !strcmp(peer, c->local_ip))
-					snprintf(peer, sizeof peer, "%s", c->peer_ip);
-				if (nat_apply(c, peer) == 0) {
-					r.nat_on = 1;
+				if (peer_of_ppp(peer, sizeof peer) == 0) {
+					r.up_noted = 1;
 					write_state(c, "up");
 					note("link is up");
 				}
