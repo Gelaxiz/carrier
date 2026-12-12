@@ -86,7 +86,7 @@ pid_t start_ppp(const struct cfg *c, const char *slave, int portfd, int master);
 int ppp_up(void);
 int peer_of_ppp(char *out, size_t n);
 void rules_clear(const struct cfg *c);
-void nat_apply(const struct cfg *c, const char *peer);
+int nat_apply(const struct cfg *c, const char *peer);
 void write_state(const struct cfg *c, const char *state);
 
 void print_setup(const struct cfg *c);

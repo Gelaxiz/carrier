@@ -316,15 +316,105 @@ static void set_value(const struct cfg *c, int i, char *out, size_t n) {
 	}
 }
 
+enum { RK_ACT, RK_HEAD, RK_SET, RK_DEF };
+
+struct menu_row {
+	int kind;
+	int id;
+	const char *head;
+};
+
+static const struct menu_row menu[] = {
+	{RK_ACT, ACT_RUN, 0},
+	{RK_ACT, ACT_DEVICES, 0},
+	{RK_ACT, ACT_SETUP, 0},
+	{RK_ACT, ACT_CHECK, 0},
+	{RK_ACT, ACT_STATUS, 0},
+	{RK_ACT, ACT_STOP, 0},
+	{RK_HEAD, 0, "Settings"},
+	{RK_SET, SET_DEVICE, 0},
+	{RK_SET, SET_NET, 0},
+	{RK_SET, SET_DNS1, 0},
+	{RK_HEAD, 0, "Advanced settings"},
+	{RK_SET, SET_BAUD, 0},
+	{RK_SET, SET_LOCAL, 0},
+	{RK_SET, SET_PEER, 0},
+	{RK_SET, SET_DNS2, 0},
+	{RK_SET, SET_MTU, 0},
+	{RK_SET, SET_MRU, 0},
+	{RK_SET, SET_AUTH, 0},
+	{RK_SET, SET_USER, 0},
+	{RK_SET, SET_PASS, 0},
+	{RK_SET, SET_MAP, 0},
+	{RK_SET, SET_VJ, 0},
+	{RK_SET, SET_CCP, 0},
+	{RK_SET, SET_BSD, 0},
+	{RK_SET, SET_DEFLATE, 0},
+	{RK_SET, SET_ACCOMP, 0},
+	{RK_SET, SET_PCOMP, 0},
+	{RK_SET, SET_ECHO, 0},
+	{RK_SET, SET_IDLE, 0},
+	{RK_SET, SET_FLOW, 0},
+	{RK_SET, SET_PHONE, 0},
+	{RK_SET, SET_DEBUG, 0},
+	{RK_SET, SET_PERSIST, 0},
+	{RK_SET, SET_CLAMP, 0},
+	{RK_SET, SET_MINUTES, 0},
+	{RK_SET, SET_SUDO, 0},
+	{RK_SET, SET_FORCE, 0},
+	{RK_DEF, 0, 0},
+};
+
+static int menu_n(void) {
+	return (int)(sizeof menu / sizeof menu[0]);
+}
+
+static int step_row(int cursor, int dir) {
+	int i = cursor;
+	int n = menu_n();
+	do {
+		i += dir;
+		if (i < 0 || i >= n)
+			return cursor;
+	} while (menu[i].kind == RK_HEAD);
+	return i;
+}
+
 static void hint_for(int cursor, char *out, size_t n) {
-	if (cursor < ACT_N) {
-		snprintf(out, n, "enter runs %s", act_name(cursor));
+	const struct menu_row *row = &menu[cursor];
+	if (row->kind == RK_ACT) {
+		snprintf(out, n, "enter runs %s", act_name(row->id));
 		return;
 	}
-	if (set_text(cursor - ACT_N))
+	if (row->kind == RK_DEF) {
+		snprintf(out, n, "enter restores the original settings");
+		return;
+	}
+	if (row->id == SET_NET) {
+		snprintf(out, n, "on shares this computer's internet");
+		return;
+	}
+	if (row->id == SET_DNS1) {
+		snprintf(out, n, "name server given to the caller");
+		return;
+	}
+	if (set_text(row->id))
 		snprintf(out, n, "left and right change it, enter types a new value");
 	else
-		snprintf(out, n, "left and right change %s", set_label(cursor - ACT_N));
+		snprintf(out, n, "left and right change %s", set_label(row->id));
+}
+
+static void make_default(struct cfg *c) {
+	char dir[512], path[576];
+	snprintf(dir, sizeof dir, "%s", c->dir);
+	snprintf(path, sizeof path, "%s", c->config_path);
+	cfg_defaults(c);
+	snprintf(c->dir, sizeof c->dir, "%s", dir);
+	snprintf(c->config_path, sizeof c->config_path, "%s", path);
+	if (save_config(c) == 0)
+		set_notice(3, "Settings restored to defaults.");
+	else
+		set_notice(2, "Could not save the default settings.");
 }
 
 static void nudge(int *v, int dir, int step, int lo, int hi) {
@@ -634,7 +724,7 @@ static void draw_server(const struct cfg *c, int rows, int left, int width) {
 	draw_at(5, left + 2, width - 3, value);
 	snprintf(value, sizeof value, "dns     %s  %s", c->dns1, c->dns2);
 	draw_at(6, left + 2, width - 3, value);
-	snprintf(value, sizeof value, "net     %s   baud %d", c->net_full ? "full" : "local", c->baud);
+	snprintf(value, sizeof value, "internet %s   baud %d", c->net_full ? "on" : "off", c->baud);
 	draw_at(7, left + 2, width - 3, value);
 	if (iface_bytes("ppp0", &rx, &tx) == 0)
 		snprintf(value, sizeof value, "rx %llu   tx %llu", rx, tx);
@@ -786,7 +876,7 @@ static void do_action(struct cfg *c, int act, const char *argv0) {
 
 int ui_main(struct cfg *c, const char *argv0) {
 	int cursor = 0;
-	int nrows = ACT_N + SET_N;
+	int nrows = menu_n();
 	if (ui_enter() != 0) {
 		fprintf(stderr, "carrier: the menu needs a terminal\n");
 		return 1;
@@ -813,19 +903,31 @@ int ui_main(struct cfg *c, const char *argv0) {
 			printf("\033[2;1H%s %s \033[0m\033[K", nc, notice);
 		}
 		for (i = start; i < nrows && y < rows - 1; i++, y++) {
-			if (i < ACT_N)
-				snprintf(line, sizeof line, " %c %s", i == cursor ? '>' : ' ', act_name(i));
+			const struct menu_row *row = &menu[i];
+			if (row->kind == RK_HEAD) {
+				snprintf(line, sizeof line, " \033[1;36m%s\033[0m", row->head);
+				draw_line(y, 0, cols, line);
+				continue;
+			}
+			if (row->kind == RK_ACT)
+				snprintf(line, sizeof line, " %c %s", i == cursor ? '>' : ' ', act_name(row->id));
+			else if (row->kind == RK_DEF)
+				snprintf(line, sizeof line, " %c Make default", i == cursor ? '>' : ' ');
 			else {
-				int si = i - ACT_N;
+				int si = row->id;
+				const char *label = set_label(si);
 				const char *vc = "";
 				set_value(c, si, value, sizeof value);
-				if (! (i == cursor)) {
-					if (si == SET_NET)
+				if (si == SET_NET) {
+					label = "internet";
+					snprintf(value, sizeof value, "%s", c->net_full ? "on" : "off");
+					if (i != cursor)
 						vc = c->net_full ? "\033[32m" : "\033[33m";
-					else if (si == SET_DEVICE)
-						vc = "\033[36m";
-				}
-				snprintf(line, sizeof line, " %c %-12s %s%s\033[0m", i == cursor ? '>' : ' ', set_label(si), vc, value);
+				} else if (si == SET_DNS1)
+					label = "dns";
+				else if (si == SET_DEVICE && i != cursor)
+					vc = "\033[36m";
+				snprintf(line, sizeof line, " %c %-12s %s%s\033[0m", i == cursor ? '>' : ' ', label, vc, value);
 			}
 			draw_line(y, i == cursor, cols, line);
 		}
@@ -842,25 +944,36 @@ int ui_main(struct cfg *c, const char *argv0) {
 			}
 			if (key == KEY_NONE || key == KEY_ESC)
 				continue;
-			if (key == KEY_UP && cursor > 0)
-				cursor--;
-			else if (key == KEY_DOWN && cursor + 1 < nrows)
-				cursor++;
+			if (key == KEY_UP)
+				cursor = step_row(cursor, -1);
+			else if (key == KEY_DOWN)
+				cursor = step_row(cursor, 1);
 			else if (key == 'q')
 				break;
-			else if ((key == KEY_LEFT || key == KEY_RIGHT) && cursor >= ACT_N) {
-				adjust(c, cursor - ACT_N, key == KEY_RIGHT ? 1 : -1);
+			else if ((key == KEY_LEFT || key == KEY_RIGHT) && menu[cursor].kind == RK_SET) {
+				adjust(c, menu[cursor].id, key == KEY_RIGHT ? 1 : -1);
+				if (menu[cursor].id == SET_DNS1)
+					snprintf(c->dns2, sizeof c->dns2, "%s", c->dns1);
 				if (save_config(c) == 0)
 					set_notice(3, "Saved.");
 				else
 					set_notice(2, "Could not save the settings.");
-			} else if (key == KEY_ENTER && cursor < ACT_N)
-				do_action(c, cursor, argv0);
-			else if (key == KEY_ENTER && set_text(cursor - ACT_N)) {
-				if (edit_text(c, cursor - ACT_N) > 0)
+			} else if (key == KEY_ENTER && menu[cursor].kind == RK_ACT)
+				do_action(c, menu[cursor].id, argv0);
+			else if (key == KEY_ENTER && menu[cursor].kind == RK_DEF)
+				make_default(c);
+			else if (key == KEY_ENTER && menu[cursor].kind == RK_SET && set_text(menu[cursor].id)) {
+				if (edit_text(c, menu[cursor].id) > 0) {
+					if (menu[cursor].id == SET_DNS1)
+						snprintf(c->dns2, sizeof c->dns2, "%s", c->dns1);
 					save_config(c);
-			} else if (key == KEY_ENTER && cursor >= ACT_N)
-				adjust(c, cursor - ACT_N, 1);
+					set_notice(3, "Saved.");
+				}
+			} else if (key == KEY_ENTER && menu[cursor].kind == RK_SET) {
+				adjust(c, menu[cursor].id, 1);
+				save_config(c);
+				set_notice(3, "Saved.");
+			}
 		}
 	}
 	signal(SIGWINCH, SIG_DFL);

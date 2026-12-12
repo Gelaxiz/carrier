@@ -248,8 +248,7 @@ int serve(struct cfg *c, int port, int test) {
 					break;
 			} else if (!r.nat_on) {
 				char peer[32];
-				if (peer_of_ppp(peer, sizeof peer) == 0) {
-					nat_apply(c, peer);
+				if (peer_of_ppp(peer, sizeof peer) == 0 && nat_apply(c, peer) == 0) {
 					r.nat_on = 1;
 					write_state(c, "up");
 					note("link is up");
