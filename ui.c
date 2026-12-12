@@ -1001,7 +1001,7 @@ int ui_main(struct cfg *c, const char *argv0) {
 				cursor = step_row(cursor, -1);
 			else if (key == KEY_DOWN)
 				cursor = step_row(cursor, 1);
-			else if (key == 'q')
+			else if (key == 'q' || key == 'Q')
 				break;
 			else if ((key == KEY_LEFT || key == KEY_RIGHT) && menu[cursor].kind == RK_SET) {
 				adjust(c, menu[cursor].id, key == KEY_RIGHT ? 1 : -1);

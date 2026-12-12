@@ -5,6 +5,46 @@ struct q {
 	int n;
 };
 
+static int qadd(struct q *q, const unsigned char *p, int n);
+
+static int qadd_wire(struct q *q, const unsigned char *p, int n, int *held) {
+	int i = 0;
+	if (*held) {
+		unsigned char pair[2];
+		if (n <= 0)
+			return 0;
+		pair[0] = 0x7d;
+		pair[1] = p[0];
+		i = 1;
+		*held = 0;
+		if (qadd(q, pair, 2) < 0)
+			return -1;
+	}
+	for (; i < n; i++) {
+		unsigned char b = p[i];
+		if (b == 0x7d && i + 1 == n) {
+			*held = 1;
+			break;
+		}
+		if (b == 0x7d || b < 0x20) {
+			unsigned char pair[2];
+			if (b == 0x7d) {
+				pair[0] = 0x7d;
+				pair[1] = p[++i];
+			} else {
+				pair[0] = 0x7d;
+				pair[1] = (unsigned char)(b ^ 0x20);
+			}
+			if (qadd(q, pair, 2) < 0)
+				return -1;
+			continue;
+		}
+		if (qadd(q, &b, 1) < 0)
+			return -1;
+	}
+	return 0;
+}
+
 static int qadd(struct q *q, const unsigned char *p, int n) {
 	if (n <= 0)
 		return 0;
@@ -75,6 +115,7 @@ struct run {
 	int nat_on;
 	time_t ppp_started;
 	char slave[64];
+	int held_esc;
 };
 
 static void end_ppp(struct run *r, int hangup) {
@@ -257,7 +298,7 @@ int serve(struct cfg *c, int port, int test) {
 		}
 		if (r.phase && r.master >= 0) {
 			n = read(r.master, tmp, sizeof tmp);
-			if (n > 0 && qadd(&r.to_port, tmp, (int)n) < 0)
+			if (n > 0 && qadd_wire(&r.to_port, tmp, (int)n, &r.held_esc) < 0)
 				end_ppp(&r, 1);
 		}
 		if (test && time(NULL) > r.ppp_started + 3 && r.ppp_started)
