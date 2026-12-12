@@ -35,7 +35,7 @@ You need `gcc`, `pppd`, and `iptables`.
 ./carrier run
 ```
 
-`./carrier` opens one list. Up and down move and stop at the ends. Left and right change the selected setting. Enter runs a command or types a value. Start keeps the menu on the left and puts the live server status on the right. Settings has the beginner choices: device, internet, and dns. Advanced settings holds the rest. Make default restores the original values. Internet on shares this computer's connection. Results open in a colored box instead of dumping onto the shell. `q` quits. The commands and `--options` still work without the menu.
+`./carrier` opens one list. Up and down move and stop at the ends. Left and right change the selected setting. Enter runs a command or types a value. Start keeps the menu on the left and puts the live server status on the right. The server keeps running after you leave the screen. Stop ends it. Settings has the beginner choices: device, internet, and dns. Advanced settings holds the rest. Make default restores the original values. Internet on shares this computer's connection. Results open in a colored box instead of dumping onto the shell. `q` quits. The commands and `--options` still work without the menu.
 
 `run` needs root because `pppd` creates the network interface. If you are not root, it asks for sudo. Root is not required for `devices`, `setup`, `config`, `dry-run`, or `self-test`.
 

@@ -86,7 +86,7 @@ static int read_key(void) {
 		return b;
 	n1 = take(80);
 	if (n1 < 0)
-		return KEY_ESC;
+		return KEY_NONE;
 	if (n1 != '[' && n1 != 'O')
 		return KEY_NONE;
 	n2 = take(80);
@@ -126,6 +126,28 @@ static void draw_line(int y, int sel, int cols, const char *text) {
 	if (sel)
 		printf("\033[0m");
 	printf("\033[K");
+}
+
+static pid_t server_pid;
+
+static int pid_ok(pid_t pid) {
+	return pid > 1 && kill(pid, 0) == 0;
+}
+
+static void adopt_server(const struct cfg *c) {
+	char path[576];
+	FILE *f;
+	int pid = 0;
+	if (pid_ok(server_pid))
+		return;
+	server_pid = 0;
+	note_path(c, "carrier.pid", path, sizeof path);
+	f = fopen(path, "r");
+	if (!f)
+		return;
+	if (fscanf(f, "%d", &pid) == 1 && pid_ok((pid_t)pid))
+		server_pid = (pid_t)pid;
+	fclose(f);
 }
 
 static char notice[180];
@@ -740,13 +762,15 @@ static void stop_server(pid_t pid) {
 	int i, status = 0;
 	if (pid <= 0)
 		return;
-	kill(-pid, SIGTERM);
+	if (kill(-pid, SIGTERM) != 0)
+		kill(pid, SIGTERM);
 	for (i = 0; i < 20; i++) {
 		if (waitpid(pid, &status, WNOHANG) == pid)
 			return;
 		poll(&(struct pollfd){.fd = 0, .events = 0}, 1, 50);
 	}
-	kill(-pid, SIGKILL);
+	if (kill(-pid, SIGKILL) != 0)
+		kill(pid, SIGKILL);
 	waitpid(pid, &status, 0);
 }
 
@@ -754,7 +778,7 @@ static int run_panel(struct cfg *c, const char *argv0) {
 	struct cfg tmp = *c;
 	char *av[8];
 	char logpath[576];
-	int n = 0, status = 0;
+	int n = 0;
 	pid_t pid;
 	av[n++] = (char *)argv0;
 	av[n++] = "run";
@@ -783,37 +807,8 @@ static int run_panel(struct cfg *c, const char *argv0) {
 		}
 		_exit(cmd_run(&tmp, n, av) == 0 ? 0 : 1);
 	}
-	while (!g_stop) {
-		int rows, cols, split, key, got;
-		term_size(&rows, &cols);
-		split = cols / 2;
-		if (split < 28)
-			split = cols > 20 ? 20 : cols;
-		printf("\033[H\033[J");
-		printf("\033[1;1H\033[1;36m carrier\033[0m by: gelaxiz");
-		printf("\033[3;2H\033[1;32mStart\033[0m is running");
-		printf("\033[5;2HThe server status");
-		printf("\033[6;2His on the right.");
-		printf("\033[%d;2H\033[2mq stops the server\033[0m", rows - 1);
-		draw_server(c, rows, split + 1, cols - split);
-		fflush(stdout);
-		key = read_key();
-		got = waitpid(pid, &status, WNOHANG);
-		if (got == pid) {
-			pid = 0;
-			break;
-		}
-		if (key == 'q' || key == KEY_ESC || g_stop)
-			break;
-	}
-	if (pid > 0)
-		stop_server(pid);
-	if (g_stop)
-		return 1;
-	if (WIFEXITED(status) && WEXITSTATUS(status) != 0)
-		show_box(2, "Start", "The server stopped because of an error.");
-	else
-		set_notice(3, "Server stopped.");
+	server_pid = pid;
+	set_notice(3, "Server stays running. Stop ends it. Data shows on the right.");
 	return 0;
 }
 
@@ -860,6 +855,17 @@ static void do_action(struct cfg *c, int act, const char *argv0) {
 		run_action(c, argv0);
 		return;
 	}
+	if (act == ACT_STOP) {
+		adopt_server(c);
+		if (!pid_ok(server_pid)) {
+			show_box(1, "Stop", "The server is not running.");
+			return;
+		}
+		stop_server(server_pid);
+		server_pid = 0;
+		set_notice(3, "Server stopped.");
+		return;
+	}
 	if (capture_fn(act_job_run, &job, buf, sizeof buf) < 0) {
 		show_box(2, act_name(act), "Could not collect the result.");
 		return;
@@ -882,14 +888,22 @@ int ui_main(struct cfg *c, const char *argv0) {
 		return 1;
 	}
 	signal(SIGWINCH, on_winch);
+	adopt_server(c);
 	if (c->start_now) {
 		c->start_now = 0;
 		run_action(c, argv0);
 	}
 	while (!g_stop) {
-		int rows, cols, i, win, start, y = 3;
+		int rows, cols, i, win, start, y = 3, pane, leftw, split;
 		char line[192], value[96], hint[96];
+		int st = 0;
 		term_size(&rows, &cols);
+		if (server_pid && waitpid(server_pid, &st, WNOHANG) == server_pid)
+			server_pid = 0;
+		adopt_server(c);
+		pane = pid_ok(server_pid) && cols >= 70;
+		split = pane ? cols / 2 : cols;
+		leftw = pane ? split - 1 : cols;
 		win = rows - 5;
 		if (win < 3)
 			win = 3;
@@ -897,7 +911,9 @@ int ui_main(struct cfg *c, const char *argv0) {
 		if (cursor >= start + win)
 			start = cursor - win + 1;
 		printf("\033[H\033[J");
-		printf("\033[1;1H\033[1;36m carrier\033[0m by: gelaxiz\033[K");
+		printf("\033[1;1H\033[1;36m carrier\033[0m by: gelaxiz");
+		if (!pane)
+			printf("\033[K");
 		if (notice_kind) {
 			const char *nc = notice_kind == 2 ? "\033[41;37m" : notice_kind == 3 ? "\033[42;30m" : "\033[44;37m";
 			printf("\033[2;1H%s %s \033[0m\033[K", nc, notice);
@@ -929,12 +945,21 @@ int ui_main(struct cfg *c, const char *argv0) {
 					vc = "\033[36m";
 				snprintf(line, sizeof line, " %c %-12s %s%s\033[0m", i == cursor ? '>' : ' ', label, vc, value);
 			}
-			draw_line(y, i == cursor, cols, line);
+			if (pane)
+				draw_at(y, 1, leftw, line);
+			else
+				draw_line(y, i == cursor, cols, line);
 		}
 		hint_for(cursor, hint, sizeof hint);
 		snprintf(line, sizeof line, " %s", hint);
-		printf("\033[%d;1H\033[2m arrows move and change    enter runs or edits    q quits\033[0m\033[K", rows - 1);
-		draw_line(rows, 0, cols, line);
+		if (pane) {
+			draw_at(rows - 1, 1, leftw, " arrows move    enter runs    Stop ends the server");
+			draw_at(rows, 1, leftw, line);
+			draw_server(c, rows, split + 1, cols - split);
+		} else {
+			printf("\033[%d;1H\033[2m arrows move and change    enter runs or edits    q quits\033[0m\033[K", rows - 1);
+			draw_line(rows, 0, cols, line);
+		}
 		fflush(stdout);
 		{
 			int key = read_key();
