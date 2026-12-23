@@ -16,7 +16,7 @@ enum {
 	SET_MTU, SET_MRU, SET_NET, SET_AUTH, SET_USER, SET_PASS,
 	SET_MAP, SET_VJ, SET_CCP, SET_BSD, SET_DEFLATE, SET_ACCOMP, SET_PCOMP,
 	SET_ECHO, SET_IDLE, SET_FLOW, SET_PHONE, SET_DEBUG, SET_PERSIST,
-	SET_CLAMP, SET_MINUTES, SET_SUDO, SET_FORCE, SET_N
+	SET_CLAMP, SET_MINUTES, SET_SUDO, SET_FORCE, SET_SOUNDS, SET_SOUND, SET_N
 };
 
 enum { ACT_RUN, ACT_DEVICES, ACT_SETUP, ACT_CHECK, ACT_STATUS, ACT_STOP, ACT_N };
@@ -294,14 +294,15 @@ static const char *set_label(int i) {
 		"mtu", "mru", "net", "auth", "user", "password",
 		"asyncmap", "vj", "ccp", "bsdcomp", "deflate", "accomp", "pcomp",
 		"echo", "idle", "flow", "phone", "debug", "persist",
-		"clamp-mss", "max-minutes", "sudo", "force"
+		"clamp-mss", "max-minutes", "sudo", "force", "sounds", "sound-file"
 	};
 	return names[i];
 }
 
 static int set_text(int i) {
 	return i == SET_DEVICE || i == SET_LOCAL || i == SET_PEER || i == SET_DNS1 ||
-	       i == SET_DNS2 || i == SET_USER || i == SET_PASS || i == SET_MAP || i == SET_PHONE;
+	       i == SET_DNS2 || i == SET_USER || i == SET_PASS || i == SET_MAP || i == SET_PHONE ||
+	       i == SET_SOUND;
 }
 
 static void set_value(const struct cfg *c, int i, char *out, size_t n) {
@@ -334,7 +335,21 @@ static void set_value(const struct cfg *c, int i, char *out, size_t n) {
 	case SET_CLAMP: snprintf(out, n, "%s", c->clamp_mss ? "yes" : "no"); break;
 	case SET_MINUTES: snprintf(out, n, "%d", c->max_minutes); break;
 	case SET_SUDO: snprintf(out, n, "%s", c->sudo_auto ? "auto" : "no"); break;
-	default: snprintf(out, n, "%s", c->force ? "yes" : "no"); break;
+	case SET_FORCE: snprintf(out, n, "%s", c->force ? "yes" : "no"); break;
+	case SET_SOUNDS: snprintf(out, n, "%s", c->sounds ? "on" : "off"); break;
+	case SET_SOUND: {
+		const char *p = c->sound_file[0] ? c->sound_file : "auto";
+		size_t i, len = strlen(p);
+		if (n == 0)
+			break;
+		if (len >= n)
+			len = n - 1;
+		for (i = 0; i < len; i++)
+			out[i] = p[i];
+		out[len] = 0;
+		break;
+	}
+	default: snprintf(out, n, "?"); break;
 	}
 }
 
@@ -356,6 +371,7 @@ static const struct menu_row menu[] = {
 	{RK_SET, SET_DEVICE, 0},
 	{RK_SET, SET_NET, 0},
 	{RK_SET, SET_DNS1, 0},
+	{RK_SET, SET_SOUNDS, 0},
 	{RK_HEAD, 0, "Advanced settings"},
 	{RK_SET, SET_BAUD, 0},
 	{RK_SET, SET_LOCAL, 0},
@@ -383,6 +399,7 @@ static const struct menu_row menu[] = {
 	{RK_SET, SET_MINUTES, 0},
 	{RK_SET, SET_SUDO, 0},
 	{RK_SET, SET_FORCE, 0},
+	{RK_SET, SET_SOUND, 0},
 	{RK_DEF, 0, 0},
 };
 
@@ -417,6 +434,14 @@ static void hint_for(int cursor, char *out, size_t n) {
 	}
 	if (row->id == SET_DNS1) {
 		snprintf(out, n, "name server given to the caller");
+		return;
+	}
+	if (row->id == SET_SOUNDS) {
+		snprintf(out, n, "on writes dial beeps into the mp3");
+		return;
+	}
+	if (row->id == SET_SOUND) {
+		snprintf(out, n, "empty uses the existing beep file");
 		return;
 	}
 	if (set_text(row->id))
@@ -523,10 +548,12 @@ static void adjust(struct cfg *c, int i, int dir) {
 		c->sudo_auto = !c->sudo_auto;
 	else if (i == SET_FORCE)
 		c->force = !c->force;
+	else if (i == SET_SOUNDS)
+		c->sounds = !c->sounds;
 }
 
 static int edit_text(struct cfg *c, int which) {
-	char buf[128], before[128];
+	char buf[512], before[512];
 	int len, key;
 	const char *keyname = set_label(which);
 	set_value(c, which, before, sizeof before);
@@ -973,6 +1000,12 @@ int ui_main(struct cfg *c, const char *argv0) {
 						vc = c->net_full ? "\033[32m" : "\033[33m";
 				} else if (si == SET_DNS1)
 					label = "dns";
+				else if (si == SET_SOUNDS) {
+					label = "sounds";
+					snprintf(value, sizeof value, "%s", c->sounds ? "on" : "off");
+					if (i != cursor && c->sounds)
+						vc = "\033[32m";
+				}
 				else if (si == SET_DEVICE && i != cursor)
 					vc = "\033[36m";
 				snprintf(line, sizeof line, " %c %-12s %s%s\033[0m", i == cursor ? '>' : ' ', label, vc, value);
@@ -1018,9 +1051,12 @@ int ui_main(struct cfg *c, const char *argv0) {
 				adjust(c, menu[cursor].id, key == KEY_RIGHT ? 1 : -1);
 				if (menu[cursor].id == SET_DNS1)
 					snprintf(c->dns2, sizeof c->dns2, "%s", c->dns1);
-				if (save_config(c) == 0)
-					set_notice(3, "Saved.");
-				else
+				if (save_config(c) == 0) {
+					if (menu[cursor].id == SET_SOUNDS)
+						set_notice(c->sounds ? 3 : 1, c->sounds ? "Saved. The next call writes dial beeps into the mp3." : "Saved. The mp3 is left alone.");
+					else
+						set_notice(3, "Saved.");
+				} else
 					set_notice(2, "Could not save the settings.");
 			} else if (key == KEY_ENTER && menu[cursor].kind == RK_ACT)
 				do_action(c, menu[cursor].id, argv0);

@@ -22,6 +22,7 @@ void cfg_defaults(struct cfg *c) {
 	c->persist = 1;
 	c->clamp_mss = 1;
 	c->sudo_auto = 1;
+	c->sounds = 0;
 }
 
 static int yesno(const char *v, int *out) {
@@ -119,6 +120,16 @@ int apply_key(struct cfg *c, const char *key, const char *val) {
 			c->sudo_auto = b;
 		else
 			return -1;
+	} else if (!strcmp(key, "sounds"))
+		return yesno(val, &c->sounds);
+	else if (!strcmp(key, "sound-file")) {
+		if (!strcmp(val, "auto")) {
+			c->sound_file[0] = 0;
+			return 0;
+		}
+		if (val[0] == '-' || strlen(val) >= sizeof c->sound_file)
+			return -1;
+		snprintf(c->sound_file, sizeof c->sound_file, "%s", val);
 	} else
 		return -1;
 	return 0;
@@ -234,6 +245,9 @@ int save_config(const struct cfg *c) {
 	fprintf(f, "clamp-mss %s\n", c->clamp_mss ? "yes" : "no");
 	fprintf(f, "max-minutes %d\n", c->max_minutes);
 	fprintf(f, "sudo %s\n", c->sudo_auto ? "auto" : "no");
+	fprintf(f, "sounds %s\n", c->sounds ? "yes" : "no");
+	if (c->sound_file[0])
+		fprintf(f, "sound-file %s\n", c->sound_file);
 	if (fclose(f) != 0)
 		return -1;
 	return 0;
@@ -268,5 +282,7 @@ void print_config(const struct cfg *c) {
 	printf("clamp-mss %s\n", c->clamp_mss ? "yes" : "no");
 	printf("max-minutes %d\n", c->max_minutes);
 	printf("sudo %s\n", c->sudo_auto ? "auto" : "no");
+	printf("sounds %s\n", c->sounds ? "yes" : "no");
+	printf("sound-file %s\n", c->sound_file[0] ? c->sound_file : "auto");
 	printf("dir %s\n", c->dir);
 }

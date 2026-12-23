@@ -102,8 +102,12 @@ Edit `carrier.conf` in this folder, or pass the same names as flags.
 | clamp-mss | yes | Clamp TCP MSS when net is full |
 | max-minutes | 0 | Hang up after this many minutes. 0 is no limit |
 | sudo | auto | Ask for sudo when root is required |
+| sounds | no | `yes` appends a short dial-up beep to the mp3 when a call connects. `no` leaves that file alone |
+| sound-file | auto | Mp3 path. `auto` uses an existing `modeemi.mp3` on the desktop, otherwise `modeemi.mp3` in this folder |
 
 `--dir` stores the log and pid in another folder. `--config` reads a different file.
+
+`sounds yes` is optional. On connect it appends a dial tone, digits, a ring, and the handshake squeal to the mp3. It does not open or create a desktop file unless that file is already there, or `sound-file` names it. The serial copy is not held up while the file is written.
 
 ## Windows setup
 

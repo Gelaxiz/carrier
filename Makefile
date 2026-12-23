@@ -1,7 +1,7 @@
 CC ?= gcc
 CFLAGS ?= -O2 -Wall -Wextra -std=c11
 LDFLAGS ?=
-SRCS = main.c util.c config.c devices.c serial.c ppp.c net.c modem.c ui.c
+SRCS = main.c util.c config.c devices.c serial.c ppp.c net.c modem.c sound.c ui.c
 
 .PHONY: all check clean
 

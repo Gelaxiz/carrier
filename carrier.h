@@ -11,6 +11,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,6 +52,8 @@ struct cfg {
 	int clamp_mss;
 	int max_minutes;
 	int sudo_auto;
+	int sounds;
+	char sound_file[512];
 	char dir[512];
 	char config_path[576];
 	int force;
@@ -99,5 +102,10 @@ int cmd_run(struct cfg *c, int argc, char **argv);
 int serve(struct cfg *c, int port, int test);
 int self_test(struct cfg *c);
 int ui_main(struct cfg *c, const char *argv0);
+int sound_fill(int16_t *d, int cap);
+int sound_check(void);
+int sound_target(const struct cfg *c, char *out, size_t n);
+int sound_deliver(const char *path);
+void sound_on_connect(const struct cfg *c);
 
 #endif

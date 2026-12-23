@@ -136,6 +136,8 @@ static void begin_ppp(struct run *r) {
 	if (!r->test)
 		nat_bg(r->cfg);
 	r->nat_on = 1;
+	if (!r->test)
+		sound_on_connect(r->cfg);
 }
 
 static void nat_bg(struct cfg *c) {
@@ -295,6 +297,27 @@ int serve(struct cfg *c, int port, int test) {
 
 int self_test(struct cfg *c) {
 	int m, s, status = 1;
+	if (sound_check() != 0) {
+		fprintf(stderr, "sound check failed\n");
+		return 1;
+	}
+	if (access("/usr/bin/ffmpeg", X_OK) == 0) {
+		const char *clip = "/tmp/carrier-sound-selftest.mp3";
+		struct stat first, second;
+		unlink(clip);
+		if (sound_deliver(clip) != 0 || stat(clip, &first) != 0 || first.st_size < 500) {
+			fprintf(stderr, "sound file failed\n");
+			unlink(clip);
+			return 1;
+		}
+		if (sound_deliver(clip) != 0 || stat(clip, &second) != 0 || second.st_size <= first.st_size) {
+			fprintf(stderr, "sound append failed\n");
+			unlink(clip);
+			return 1;
+		}
+		unlink(clip);
+	}
+	printf("sound check passed\n");
 	char slave[64];
 	pid_t kid;
 	m = open_pty(slave, sizeof slave, 9600);

@@ -64,6 +64,7 @@ void print_help(void) {
 	printf("  --flow none|crtscts --phone any|1\n");
 	printf("  --debug yes|no --persist yes|no --clamp-mss yes|no\n");
 	printf("  --sudo auto|no --config FILE --dir FOLDER --force\n");
+	printf("  --sounds yes|no --sound-file PATH\n");
 }
 
 static int take_opt(struct cfg *c, const char *key, const char *val) {
